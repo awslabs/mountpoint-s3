@@ -12,9 +12,10 @@ use mountpoint_s3_fs::fuse::session::FuseSession;
 use mountpoint_s3_fs::logging::init_logging;
 use mountpoint_s3_fs::memory::{CandidateSize, PagedPool};
 use mountpoint_s3_fs::metrics::{MetricsConfig, MetricsSinkHandle};
-use mountpoint_s3_fs::s3::config::ClientConfig;
+use mountpoint_s3_fs::s3::config::{ClientConfig, S3Clients};
+use mountpoint_s3_fs::s3::sdk_metadata_client::SdkMetadataClient;
 use mountpoint_s3_fs::s3::{S3Path, S3Personality};
-use mountpoint_s3_fs::{MountpointConfig, Runtime, Superblock, SuperblockConfig, metrics};
+use mountpoint_s3_fs::{MetadataClient, MountpointConfig, Runtime, Superblock, SuperblockConfig, metrics};
 use nix::sys::signal::Signal;
 use nix::unistd::ForkResult;
 use tokio::runtime::Handle;
@@ -253,8 +254,12 @@ fn mount(
         .build();
 
     let s3_path = args.s3_path()?;
-    let (client, runtime, s3_personality) =
-        client_builder.build(client_config, pool.clone(), &s3_path, args.personality(), tokio_handle)?;
+    let MountClients {
+        client,
+        metadata_client,
+        runtime,
+        s3_personality,
+    } = client_builder.build(client_config, pool.clone(), &s3_path, args.personality(), tokio_handle)?;
 
     {
         let client = client.clone();
@@ -273,7 +278,7 @@ fn mount(
     let mount_point_path = format!("{}", fuse_session_config.mount_point());
 
     let superblock = Superblock::new(
-        client.clone(),
+        metadata_client,
         s3_path,
         SuperblockConfig {
             cache_config: filesystem_config.cache_config.clone(),
@@ -338,13 +343,27 @@ fn enable_jemalloc_background_threads() -> Result<(), c_int> {
     }
 }
 
-/// Builder for [ObjectClient] implementations.
+/// The clients of a mount, built by a `ClientBuilder`.
+pub struct MountClients<Client, Metadata> {
+    /// The client for object data.
+    pub client: Client,
+    /// The client for the superblock's metadata requests.
+    pub metadata_client: Metadata,
+    /// The runtime of the file system's own tasks.
+    pub runtime: Runtime,
+    /// The S3 personality of the bucket.
+    pub s3_personality: S3Personality,
+}
+
+/// Builder for the clients of a mount: an [ObjectClient] for object data, and a [MetadataClient]
+/// for the superblock.
 pub trait ClientBuilder {
     type Client: ObjectClient + Clone + Send + Sync + 'static;
+    type Metadata: MetadataClient + Clone + 'static;
 
-    /// Build a new client instance.
+    /// Build new client instances.
     ///
-    /// Components of the client that need Tokio spawn their tasks through `tokio_handle`, on a
+    /// Components of the clients that need Tokio spawn their tasks through `tokio_handle`, on a
     /// multi-thread runtime that runs until the process exits.
     fn build(
         self,
@@ -353,21 +372,17 @@ pub trait ClientBuilder {
         s3_path: &S3Path,
         personality: Option<S3Personality>,
         tokio_handle: Handle,
-    ) -> anyhow::Result<(Self::Client, Runtime, S3Personality)>;
+    ) -> anyhow::Result<MountClients<Self::Client, Self::Metadata>>;
 }
 
-impl<F, C> ClientBuilder for F
+impl<F, C, M> ClientBuilder for F
 where
-    F: FnOnce(
-        ClientConfig,
-        PagedPool,
-        &S3Path,
-        Option<S3Personality>,
-        Handle,
-    ) -> anyhow::Result<(C, Runtime, S3Personality)>,
+    F: FnOnce(ClientConfig, PagedPool, &S3Path, Option<S3Personality>, Handle) -> anyhow::Result<MountClients<C, M>>,
     C: ObjectClient + Clone + Send + Sync + 'static,
+    M: MetadataClient + Clone + 'static,
 {
     type Client = C;
+    type Metadata = M;
 
     fn build(
         self,
@@ -376,31 +391,39 @@ where
         s3_path: &S3Path,
         personality: Option<S3Personality>,
         tokio_handle: Handle,
-    ) -> anyhow::Result<(Self::Client, Runtime, S3Personality)> {
+    ) -> anyhow::Result<MountClients<Self::Client, Self::Metadata>> {
         self(client_config, pool, s3_path, personality, tokio_handle)
     }
 }
 
-/// Create a real S3 client.
+/// Create the real S3 clients.
 ///
-/// The CRT client runs on its own event loop group. The credentials chain it signs with runs on the
-/// Tokio runtime.
+/// The CRT client runs on its own event loop group. The credentials chain both clients sign with
+/// and the metadata client's requests run on the Tokio runtime.
 pub fn create_s3_client(
     client_config: ClientConfig,
     pool: PagedPool,
     s3_path: &S3Path,
     personality: Option<S3Personality>,
     tokio_handle: Handle,
-) -> anyhow::Result<(S3CrtClient, Runtime, S3Personality)> {
-    let client = tokio_handle
-        .block_on(client_config.create_client(pool, Some(s3_path), tokio_handle.clone()))
+) -> anyhow::Result<MountClients<S3CrtClient, SdkMetadataClient>> {
+    let S3Clients {
+        client,
+        metadata_client,
+    } = tokio_handle
+        .block_on(client_config.create_clients(pool, Some(s3_path), tokio_handle.clone()))
         .context("Failed to create S3 client")?;
 
     let runtime = Runtime::new(client.event_loop_group());
     let s3_personality =
         personality.unwrap_or_else(|| S3Personality::infer_from_bucket(&s3_path.bucket, &client.endpoint_config()));
 
-    Ok((client, runtime, s3_personality))
+    Ok(MountClients {
+        client,
+        metadata_client,
+        runtime,
+        s3_personality,
+    })
 }
 
 /// Create the cache directory, removing any directory left over from a previous run.

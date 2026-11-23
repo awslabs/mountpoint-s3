@@ -322,9 +322,11 @@ fn mount_filesystem(
         .with_candidate_sizes([CandidateSize::new(client_config.part_config.read_size_bytes)])
         .with_memory_limit(mem_limit)
         .build();
+    // The manifest serves the file system's metadata: only the client for object data is used.
     let client = tokio_handle
-        .block_on(client_config.create_client(pool.clone(), None, tokio_handle.clone()))
-        .context("Failed to create S3 client")?;
+        .block_on(client_config.create_clients(pool.clone(), None, tokio_handle.clone()))
+        .context("Failed to create S3 client")?
+        .client;
     {
         let client = client.clone();
         metrics.register_poller(move || client.poll_client_metrics());
