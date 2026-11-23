@@ -97,7 +97,7 @@ impl MetadataClient for SdkMetadataClient {
             let output = request
                 .send()
                 .await
-                .map_err(|error| request_error(HEAD_OBJECT, error, classify_head_object))?;
+                .map_err(|error| request_error(HEAD_OBJECT, error, head_object_error))?;
             let size = output
                 .content_length
                 .ok_or_else(|| missing(HEAD_OBJECT, "Content-Length"))?;
@@ -143,7 +143,7 @@ impl MetadataClient for SdkMetadataClient {
             let output = request
                 .send()
                 .await
-                .map_err(|error| request_error(LIST_OBJECTS, error, |_, _| MetadataErrorKind::Other))?;
+                .map_err(|error| request_error(LIST_OBJECTS, error, no_such_bucket_error))?;
             // A truncated page without a continuation token would end the listing early.
             let truncated = output
                 .is_truncated
@@ -183,7 +183,7 @@ impl MetadataClient for SdkMetadataClient {
                 .send()
                 .await
                 .map(|_| ())
-                .map_err(|error| request_error(DELETE_OBJECT, error, |_, _| MetadataErrorKind::Other))
+                .map_err(|error| request_error(DELETE_OBJECT, error, no_such_bucket_error))
         })
         .await
     }
@@ -215,7 +215,7 @@ impl MetadataClient for SdkMetadataClient {
                 .send()
                 .await
                 .map(|_| ())
-                .map_err(|error| request_error(RENAME_OBJECT, error, classify_rename_object))
+                .map_err(|error| request_error(RENAME_OBJECT, error, rename_object_error))
         })
         .await
     }
@@ -286,22 +286,41 @@ impl ProvideErrorMetadata for SdkMetadataError {
     }
 }
 
-/// A [MetadataError] for an SDK error, of the kind `classify` gives for the response's HTTP status
-/// and S3 error code, if any.
+/// A [MetadataError] for an SDK error.
+///
+/// `operation_error` tells, from the response's HTTP status and S3 error code, whether the response
+/// is one of the operation's own errors, and its kind. Those are outcomes of the operation, such as
+/// a missing key or an existing destination, rather than S3 failures, and carry no error metadata.
+/// Any other failure is of kind [Other](MetadataErrorKind::Other). Its metadata is the response's
+/// status, error code and message, except that throttling (HTTP 503) always reports the `SlowDown`
+/// code and message, as a HeadObject response has no body to read them from.
 fn request_error<E>(
     operation: &'static str,
     error: SdkError<E, HttpResponse>,
-    classify: impl FnOnce(Option<u16>, Option<&str>) -> MetadataErrorKind,
+    operation_error: impl FnOnce(Option<u16>, Option<&str>) -> Option<MetadataErrorKind>,
 ) -> MetadataError
 where
     E: aws_sdk_s3::error::ProvideErrorMetadata + std::error::Error + Send + Sync + 'static,
 {
     let status = error.raw_response().map(|response| response.status().as_u16());
-    let kind = classify(status, error.code());
-    let meta = ClientErrorMetadata {
-        http_code: status.map(i32::from),
-        error_code: error.code().map(str::to_owned),
-        error_message: error.message().map(str::to_owned),
+    let (kind, meta) = match (operation_error(status, error.code()), status) {
+        (Some(kind), _) => (kind, ClientErrorMetadata::default()),
+        (None, Some(503)) => (
+            MetadataErrorKind::Other,
+            ClientErrorMetadata {
+                http_code: Some(503),
+                error_code: Some("SlowDown".to_owned()),
+                error_message: Some("Please reduce your request rate.".to_owned()),
+            },
+        ),
+        (None, _) => (
+            MetadataErrorKind::Other,
+            ClientErrorMetadata {
+                http_code: status.map(i32::from),
+                error_code: error.code().map(str::to_owned),
+                error_message: error.message().map(str::to_owned),
+            },
+        ),
     };
     MetadataError::new(
         kind,
@@ -313,21 +332,28 @@ where
     )
 }
 
-/// HeadObject responses have no body: the status alone tells a missing object.
-fn classify_head_object(status: Option<u16>, _code: Option<&str>) -> MetadataErrorKind {
-    match status {
-        Some(404) => MetadataErrorKind::NotFound,
-        _ => MetadataErrorKind::Other,
-    }
+/// HeadObject's own error: a missing key. HeadObject responses have no body: the status alone tells
+/// a missing key.
+fn head_object_error(status: Option<u16>, _code: Option<&str>) -> Option<MetadataErrorKind> {
+    (status == Some(404)).then_some(MetadataErrorKind::NotFound)
 }
 
-fn classify_rename_object(status: Option<u16>, code: Option<&str>) -> MetadataErrorKind {
-    match (status, code) {
-        (Some(404), _) => MetadataErrorKind::NotFound,
-        (Some(412), _) => MetadataErrorKind::PreconditionFailed,
-        (Some(501), _) => MetadataErrorKind::NotImplemented,
-        (_, Some("KeyTooLong")) => MetadataErrorKind::KeyTooLong,
-        _ => MetadataErrorKind::Other,
+/// The own error of ListObjectsV2 and DeleteObject: a missing bucket. A missing key isn't an error
+/// for DeleteObject.
+fn no_such_bucket_error(status: Option<u16>, code: Option<&str>) -> Option<MetadataErrorKind> {
+    (status == Some(404) && code == Some("NoSuchBucket")).then_some(MetadataErrorKind::Other)
+}
+
+/// RenameObject's own errors: a missing source, a failed precondition, a bucket without
+/// RenameObject, and invalid requests, such as a destination key that is too long.
+fn rename_object_error(status: Option<u16>, code: Option<&str>) -> Option<MetadataErrorKind> {
+    match (status?, code) {
+        (404, _) => Some(MetadataErrorKind::NotFound),
+        (412, _) => Some(MetadataErrorKind::PreconditionFailed),
+        (501, _) => Some(MetadataErrorKind::NotImplemented),
+        (400, Some("KeyTooLong")) => Some(MetadataErrorKind::KeyTooLong),
+        (400, Some(_)) => Some(MetadataErrorKind::Other),
+        _ => None,
     }
 }
 
@@ -692,16 +718,38 @@ mod tests {
         Rename,
     }
 
-    #[test_case(Operation::Head, 404, None, MetadataErrorKind::NotFound; "head not found")]
-    #[test_case(Operation::Head, 403, None, MetadataErrorKind::Other; "head forbidden")]
-    #[test_case(Operation::List, 404, Some("NoSuchBucket"), MetadataErrorKind::Other; "list no such bucket")]
-    #[test_case(Operation::Delete, 403, Some("AccessDenied"), MetadataErrorKind::Other; "delete access denied")]
-    #[test_case(Operation::Rename, 404, Some("NoSuchKey"), MetadataErrorKind::NotFound; "rename no such key")]
-    #[test_case(Operation::Rename, 412, Some("PreconditionFailed"), MetadataErrorKind::PreconditionFailed; "rename precondition failed")]
-    #[test_case(Operation::Rename, 501, Some("NotImplemented"), MetadataErrorKind::NotImplemented; "rename not implemented")]
-    #[test_case(Operation::Rename, 400, Some("KeyTooLong"), MetadataErrorKind::KeyTooLong; "rename key too long")]
-    #[test_case(Operation::Rename, 400, Some("InvalidRequest"), MetadataErrorKind::Other; "rename invalid request")]
-    fn test_errors(operation: Operation, status: u16, code: Option<&str>, expected_kind: MetadataErrorKind) {
+    /// The error metadata a failed request reports.
+    #[derive(Debug, Clone, Copy)]
+    enum ExpectedMeta {
+        /// None: the response is one of the operation's own errors.
+        None,
+        /// The response's status, and the code and message of its error body, if any.
+        Response,
+        /// Throttling: the `SlowDown` code and message.
+        SlowDown,
+    }
+
+    #[test_case(Operation::Head, 404, None, MetadataErrorKind::NotFound, ExpectedMeta::None; "head not found")]
+    #[test_case(Operation::Head, 403, None, MetadataErrorKind::Other, ExpectedMeta::Response; "head forbidden")]
+    #[test_case(Operation::Head, 503, None, MetadataErrorKind::Other, ExpectedMeta::SlowDown; "head throttled")]
+    #[test_case(Operation::List, 404, Some("NoSuchBucket"), MetadataErrorKind::Other, ExpectedMeta::None; "list no such bucket")]
+    #[test_case(Operation::List, 403, Some("AccessDenied"), MetadataErrorKind::Other, ExpectedMeta::Response; "list access denied")]
+    #[test_case(Operation::List, 503, Some("SlowDown"), MetadataErrorKind::Other, ExpectedMeta::SlowDown; "list throttled")]
+    #[test_case(Operation::Delete, 404, Some("NoSuchBucket"), MetadataErrorKind::Other, ExpectedMeta::None; "delete no such bucket")]
+    #[test_case(Operation::Delete, 403, Some("AccessDenied"), MetadataErrorKind::Other, ExpectedMeta::Response; "delete access denied")]
+    #[test_case(Operation::Rename, 404, Some("NoSuchKey"), MetadataErrorKind::NotFound, ExpectedMeta::None; "rename no such key")]
+    #[test_case(Operation::Rename, 412, Some("PreconditionFailed"), MetadataErrorKind::PreconditionFailed, ExpectedMeta::None; "rename precondition failed")]
+    #[test_case(Operation::Rename, 501, Some("NotImplemented"), MetadataErrorKind::NotImplemented, ExpectedMeta::None; "rename not implemented")]
+    #[test_case(Operation::Rename, 400, Some("KeyTooLong"), MetadataErrorKind::KeyTooLong, ExpectedMeta::None; "rename key too long")]
+    #[test_case(Operation::Rename, 400, Some("InvalidRequest"), MetadataErrorKind::Other, ExpectedMeta::None; "rename invalid request")]
+    #[test_case(Operation::Rename, 403, Some("AccessDenied"), MetadataErrorKind::Other, ExpectedMeta::Response; "rename access denied")]
+    fn test_errors(
+        operation: Operation,
+        status: u16,
+        code: Option<&str>,
+        expected_kind: MetadataErrorKind,
+        expected_meta: ExpectedMeta,
+    ) {
         let fixture = Fixture::new();
         let response = ResponseTemplate::new(status);
         let response = match code {
@@ -722,13 +770,20 @@ mod tests {
         .unwrap_err();
 
         assert_eq!(error.kind(), &expected_kind);
-        let meta = error.meta();
-        assert_eq!(meta.http_code, Some(status.into()));
-        // Without an error body (HeadObject), the SDK may set an error code of its own.
-        if let Some(code) = code {
-            assert_eq!(meta.error_code.as_deref(), Some(code));
-            assert_eq!(meta.error_message, Some(format!("{code} message")));
-        }
+        let expected_meta = match expected_meta {
+            ExpectedMeta::None => ClientErrorMetadata::default(),
+            ExpectedMeta::Response => ClientErrorMetadata {
+                http_code: Some(status.into()),
+                error_code: code.map(str::to_owned),
+                error_message: code.map(|code| format!("{code} message")),
+            },
+            ExpectedMeta::SlowDown => ClientErrorMetadata {
+                http_code: Some(503),
+                error_code: Some("SlowDown".to_owned()),
+                error_message: Some("Please reduce your request rate.".to_owned()),
+            },
+        };
+        assert_eq!(error.meta(), expected_meta);
     }
 
     /// A bucket owner that isn't a valid header value fails each request before it is sent.
