@@ -6,6 +6,9 @@
 //! shared configuration (`aws_config::load_defaults`), which would read the region, endpoint and
 //! other settings from the SDK's own environment variables and profile files.
 
+use std::num::NonZeroUsize;
+
+use aws_sdk_s3::config::retry::RetryConfig;
 use aws_sdk_s3::config::{
     BehaviorVersion, IdentityCache, Region, RequestChecksumCalculation, ResponseChecksumValidation,
     SharedCredentialsProvider, StalledStreamProtectionConfig,
@@ -42,13 +45,25 @@ pub enum SdkClientAuth {
 pub struct SdkClientConfig {
     endpoint_config: EndpointConfig,
     auth: SdkClientAuth,
+    max_attempts: Option<NonZeroUsize>,
 }
 
 impl SdkClientConfig {
     /// Create a configuration for clients that resolve endpoints from `endpoint_config` and
     /// authenticate requests with `auth`.
     pub fn new(endpoint_config: EndpointConfig, auth: SdkClientAuth) -> Self {
-        Self { endpoint_config, auth }
+        Self {
+            endpoint_config,
+            auth,
+            max_attempts: None,
+        }
+    }
+
+    /// Set the maximum number of attempts for each request. Without it, the SDK's standard retry
+    /// strategy makes up to 3 attempts.
+    pub fn max_attempts(mut self, max_attempts: NonZeroUsize) -> Self {
+        self.max_attempts = Some(max_attempts);
+        self
     }
 }
 
@@ -105,6 +120,11 @@ pub fn build_sdk_client(config: &SdkClientConfig) -> Result<aws_sdk_s3::Client, 
 
     if let Some(endpoint_url) = endpoint_url(endpoint_config)? {
         builder = builder.endpoint_url(endpoint_url);
+    }
+
+    if let Some(max_attempts) = config.max_attempts {
+        let max_attempts = u32::try_from(max_attempts.get()).unwrap_or(u32::MAX);
+        builder = builder.retry_config(RetryConfig::standard().with_max_attempts(max_attempts));
     }
 
     builder = match &config.auth {

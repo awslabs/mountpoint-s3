@@ -34,8 +34,10 @@ use common::mock_server::{
     AddObjectRequest, Error, MockServer, MockServerGuard, Occurrence, Operation, RestoreStatus, bucket_for,
 };
 #[cfg(feature = "s3_tests")]
-use common::s3::{get_test_bucket_and_prefix, get_test_endpoint_config};
-use common::{DirectoryReply, assert_attr, make_test_filesystem_with_client};
+use common::s3::{
+    get_sdk_client_auth_for, get_test_bucket_and_prefix, get_test_endpoint_config, get_test_metadata_client,
+};
+use common::{DirectoryReply, assert_attr, make_test_filesystem_with_metadata};
 #[cfg(all(feature = "s3_tests", not(feature = "s3express_tests")))]
 use common::{get_crt_client_auth_config, s3::deny_single_object_access_policy};
 
@@ -64,7 +66,8 @@ async fn make_mock_server_filesystem(
 
 /// Create a file system on the bucket of a local mock server, under `prefix` and with `config`.
 /// The server's bucket follows the personality in `config` ([bucket_for]). The file system uses a
-/// CRT client with the configuration that `client_config` returns for the server. The returned
+/// CRT client with the configuration that `client_config` returns for the server for data, and the
+/// server's SDK metadata client ([MockServer::metadata_client]) for metadata. The returned
 /// guard keeps the server running. Tests seed and inspect the bucket through
 /// [MockServerGuard::server].
 async fn make_mock_server_filesystem_with_client_config(
@@ -81,7 +84,8 @@ async fn make_mock_server_filesystem_with_client_config(
         .with_candidate_sizes([CandidateSize::new(client.read_part_size())])
         .with_minimum_memory_limit()
         .build();
-    let fs = make_test_filesystem_with_client(client, pool, server.bucket(), prefix, config);
+    let fs =
+        make_test_filesystem_with_metadata(client, server.metadata_client(), pool, server.bucket(), prefix, config);
     server.guard(fs)
 }
 
@@ -1578,8 +1582,10 @@ async fn test_lookup_404_not_an_error() {
         .read_backpressure(true)
         .memory_pool(pool.clone());
     let client = S3CrtClient::new(client_config).expect("must be able to create a CRT client");
-    let fs = make_test_filesystem_with_client(
+    let metadata_client = get_test_metadata_client(get_sdk_client_auth_for(&Default::default(), None));
+    let fs = make_test_filesystem_with_metadata(
         client,
+        metadata_client,
         pool,
         &bucket,
         &prefix.parse().expect("prefix must be valid"),
@@ -1613,7 +1619,9 @@ async fn test_lookup_forbidden() {
         .with_candidate_sizes([CandidateSize::new(part_size)])
         .with_minimum_memory_limit()
         .build();
-    let auth_config = get_crt_client_auth_config(get_scoped_down_credentials(&policy).await);
+    let credentials = get_scoped_down_credentials(&policy).await;
+    let auth_config = get_crt_client_auth_config(credentials.clone());
+    let metadata_client = get_test_metadata_client(get_sdk_client_auth_for(&auth_config, Some(&credentials)));
     let client_config = S3ClientConfig::default()
         .auth_config(auth_config)
         .endpoint_config(get_test_endpoint_config())
@@ -1631,8 +1639,9 @@ async fn test_lookup_forbidden() {
         .expect("uploading an object must succeeed");
 
     // try to lookup file with a S3 policy that disallows that
-    let fs = make_test_filesystem_with_client(
+    let fs = make_test_filesystem_with_metadata(
         client,
+        metadata_client,
         pool,
         &bucket,
         &prefix.parse().expect("prefix must be valid"),

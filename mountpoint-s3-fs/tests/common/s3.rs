@@ -1,8 +1,11 @@
 use std::sync::OnceLock;
 
 use aws_config::{BehaviorVersion, Region};
+use aws_sdk_s3::config::SharedCredentialsProvider;
 use mountpoint_s3_client::config::{Allocator, EndpointConfig, S3ClientAuthConfig, Uri};
 use mountpoint_s3_fs::s3::credentials::{SdkCredentialsChain, SdkCredentialsConfig, SharedCredentials};
+use mountpoint_s3_fs::s3::sdk_client::{SdkClientAuth, SdkClientConfig, build_sdk_client};
+use mountpoint_s3_fs::s3::sdk_metadata_client::SdkMetadataClient;
 use mountpoint_s3_fs::s3::{Bucket, Prefix, S3Path};
 use rand::TryRng;
 use rand::rngs::SysRng;
@@ -81,11 +84,52 @@ pub fn tokio_handle() -> Handle {
 /// chooses it. For `Default` and `Profile`, the client signs with shared credentials over the SDK
 /// chain. Other configurations, such as a test's own provider, are used as given.
 pub fn get_crt_client_auth_config_for(auth_config: S3ClientAuthConfig) -> S3ClientAuthConfig {
-    let chain = match auth_config {
-        S3ClientAuthConfig::Default => SdkCredentialsChain::Default,
-        S3ClientAuthConfig::Profile(name) => SdkCredentialsChain::Profile(name),
-        auth_config => return auth_config,
-    };
+    match sdk_chain_for(&auth_config) {
+        Some(chain) => shared_credentials(chain).auth_config(),
+        None => auth_config,
+    }
+}
+
+/// The authentication of a test's SDK metadata client, as Mountpoint's client factory chooses it.
+/// For `Default` and `Profile`, the client signs with shared credentials over the SDK chain. For a
+/// test's own [S3ClientAuthConfig::Provider], it signs with the static `credentials` that the
+/// provider was built from. Otherwise it doesn't sign.
+pub fn get_sdk_client_auth_for(
+    auth_config: &S3ClientAuthConfig,
+    credentials: Option<&aws_sdk_s3::config::Credentials>,
+) -> SdkClientAuth {
+    if let Some(chain) = sdk_chain_for(auth_config) {
+        return SdkClientAuth::SharedCredentials(shared_credentials(chain));
+    }
+    match (auth_config, credentials) {
+        (S3ClientAuthConfig::Provider(_), Some(credentials)) => {
+            SdkClientAuth::Provider(SharedCredentialsProvider::new(credentials.clone()))
+        }
+        (S3ClientAuthConfig::Provider(_), None) => {
+            panic!("a test with a credentials provider must give its credentials")
+        }
+        _ => SdkClientAuth::NoSigning,
+    }
+}
+
+/// A metadata client of the test bucket's endpoint, as Mountpoint's superblock uses, with `auth`.
+pub fn get_test_metadata_client(auth: SdkClientAuth) -> SdkMetadataClient {
+    let client = build_sdk_client(&SdkClientConfig::new(get_test_endpoint_config(), auth))
+        .expect("the SDK client should be created");
+    SdkMetadataClient::new(client, tokio_handle())
+}
+
+/// The SDK chain that Mountpoint's client factory uses for `auth_config`, if any.
+fn sdk_chain_for(auth_config: &S3ClientAuthConfig) -> Option<SdkCredentialsChain> {
+    match auth_config {
+        S3ClientAuthConfig::Default => Some(SdkCredentialsChain::Default),
+        S3ClientAuthConfig::Profile(name) => Some(SdkCredentialsChain::Profile(name.clone())),
+        _ => None,
+    }
+}
+
+/// New shared credentials over `chain`, on the shared runtime.
+fn shared_credentials(chain: SdkCredentialsChain) -> SharedCredentials {
     let config = SdkCredentialsConfig::new(chain);
     // Block on the shared runtime from a thread of its own: some callers are async tests, which
     // already run on a runtime and can't block on another one.
@@ -97,7 +141,6 @@ pub fn get_crt_client_auth_config_for(auth_config: S3ClientAuthConfig) -> S3Clie
             .expect("SDK credentials creation should not panic")
     })
     .expect("SDK credentials should be created")
-    .auth_config()
 }
 
 /// Account ID owning buckets specified in `S3_BUCKET_NAME` and `S3_EXPRESS_ONE_ZONE_BUCKET_NAME`

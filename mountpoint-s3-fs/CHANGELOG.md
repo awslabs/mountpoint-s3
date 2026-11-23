@@ -14,6 +14,7 @@
 * `ClientConfig::auth_config` is an `AuthConfig` (`Default`, `Profile` or `NoSigning`) in place of an `S3ClientAuthConfig`: it no longer takes a CRT credentials provider. For `Default` and `Profile`, `ClientConfig::create_client` uses `SharedCredentials` over an `SdkCredentialsSource` in place of the CRT's default and profile chains.
 * `ClientConfig::create_client` is async, and takes a `tokio::runtime::Handle` to a multi-thread runtime with the I/O and time drivers enabled, which the caller keeps running for as long as the client exists, for the client's Tokio-based components.
 
+* `SdkClientConfig::max_attempts` sets the maximum number of attempts of each request of the client built by `build_sdk_client`.
 * `ClientConfig::create_client` is replaced by `ClientConfig::create_clients`, which returns `S3Clients`: the CRT client, and an `SdkMetadataClient` for the superblock that signs with the same credentials and sends the same requester-pays and expected-bucket-owner settings.
 * Add `s3::sdk_metadata_client::SdkMetadataClient`, a `MetadataClient` that sends the superblock's requests with an S3 client from the AWS SDK for Rust, on a Tokio runtime given as a `tokio::runtime::Handle`. Dropping a request's future cancels the request.
 

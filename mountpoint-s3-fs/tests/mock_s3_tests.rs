@@ -1,6 +1,6 @@
 use std::num::NonZeroUsize;
 
-use common::make_test_filesystem_with_client;
+use common::make_test_filesystem_with_metadata;
 use mountpoint_s3_client::S3CrtClient;
 use mountpoint_s3_client::config::{
     AddressingStyle, Allocator, EndpointConfig, S3ClientAuthConfig, S3ClientConfig, Uri,
@@ -8,6 +8,8 @@ use mountpoint_s3_client::config::{
 use mountpoint_s3_client::error_metadata::ClientErrorMetadata;
 use mountpoint_s3_fs::fs::error_metadata::{ErrorMetadata, MOUNTPOINT_ERROR_CLIENT};
 use mountpoint_s3_fs::fs::{INodeNo, OpenFlags, ToErrno};
+use mountpoint_s3_fs::s3::sdk_client::{SdkClientAuth, SdkClientConfig, build_sdk_client};
+use mountpoint_s3_fs::s3::sdk_metadata_client::SdkMetadataClient;
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -296,14 +298,27 @@ async fn create_fs_with_mock_s3(bucket: &str) -> (S3Filesystem<S3CrtClient>, Moc
         .with_minimum_memory_limit()
         .build();
     let client_config = S3ClientConfig::default()
-        .endpoint_config(endpoint_config)
+        .endpoint_config(endpoint_config.clone())
         .auth_config(S3ClientAuthConfig::NoSigning)
         .memory_pool(pool.clone())
         .read_backpressure(true)
         .max_attempts(NonZeroUsize::new(3).unwrap()); // retry S3 request 3 times (which equals the existing default)
     let client = S3CrtClient::new(client_config).expect("must be able to create a CRT client");
+    let metadata_config =
+        SdkClientConfig::new(endpoint_config, SdkClientAuth::NoSigning).max_attempts(NonZeroUsize::new(3).unwrap());
+    let metadata_client = SdkMetadataClient::new(
+        build_sdk_client(&metadata_config).expect("must be able to create an SDK client"),
+        tokio::runtime::Handle::current(),
+    );
     (
-        make_test_filesystem_with_client(client, pool, bucket, &Default::default(), Default::default()),
+        make_test_filesystem_with_metadata(
+            client,
+            metadata_client,
+            pool,
+            bucket,
+            &Default::default(),
+            Default::default(),
+        ),
         server,
     )
 }

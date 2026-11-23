@@ -59,19 +59,6 @@ fn make_test_client_and_pool(bucket: &str) -> (Arc<MockClient>, PagedPool) {
     (client, pool)
 }
 
-pub fn make_test_filesystem_with_client<Client>(
-    client: Client,
-    pool: PagedPool,
-    bucket: &str,
-    prefix: &Prefix,
-    config: S3FilesystemConfig,
-) -> S3Filesystem<Client>
-where
-    Client: ObjectClient + Clone + Send + Sync + 'static,
-{
-    make_test_filesystem_with_metadata(client.clone(), client, pool, bucket, prefix, config)
-}
-
 /// Like [make_test_filesystem], but the superblock uses an [InMemoryMetadata] backend over the
 /// same bucket as the returned [MockClient], which serves the data path. Metadata operations then
 /// complete synchronously, without going through [ObjectClient].

@@ -161,6 +161,9 @@ pub struct TestSessionConfig {
     pub initial_read_window_size: usize,
     pub filesystem_config: S3FilesystemConfig,
     pub auth_config: S3ClientAuthConfig,
+    /// The credentials of a static `auth_config` ([TestSessionConfig::with_credentials]), for the
+    /// SDK metadata client of the S3 sessions.
+    pub sdk_credentials: Option<aws_sdk_s3::config::Credentials>,
     // If true, the test session will be created by opening and passing
     // FUSE device using `Session::from_fd`, otherwise `Session::new` will be used.
     pub pass_fuse_fd: bool,
@@ -182,6 +185,7 @@ impl Default for TestSessionConfig {
             initial_read_window_size,
             filesystem_config: Default::default(),
             auth_config: Default::default(),
+            sdk_credentials: None,
             pass_fuse_fd: false,
             max_worker_threads: 16,
             error_logger: None,
@@ -195,7 +199,8 @@ impl Default for TestSessionConfig {
 
 impl TestSessionConfig {
     pub fn with_credentials(mut self, credentials: aws_sdk_s3::config::Credentials) -> Self {
-        self.auth_config = get_crt_client_auth_config(credentials);
+        self.auth_config = get_crt_client_auth_config(credentials.clone());
+        self.sdk_credentials = Some(credentials);
         self
     }
 
@@ -417,7 +422,8 @@ pub mod mock_server_session {
     use mountpoint_s3_fs::prefetch::Prefetcher;
     use mountpoint_s3_fs::s3::Bucket;
 
-    /// Create a FUSE mount backed by a CRT client that connects to a local mock server. The
+    /// Create a FUSE mount backed by a CRT client for data and Mountpoint's SDK metadata client,
+    /// which connect to a local mock server. The
     /// server's bucket follows the personality of the file system ([bucket_for]): a directory
     /// bucket for `ExpressOneZone`, a general purpose bucket otherwise.
     pub async fn new(test_name: &str, test_config: TestSessionConfig) -> TestSession {
@@ -488,8 +494,8 @@ pub mod mock_server_session {
         let s3_path = S3Path::new(Bucket::new(server.bucket()).unwrap(), Prefix::new(&prefix).unwrap());
         let runtime = Runtime::new(client.event_loop_group());
         let mounted_session = create_fuse_session(
-            client.clone(),
             client,
+            server.metadata_client(),
             prefetcher_builder,
             pool,
             runtime,
@@ -601,8 +607,8 @@ pub mod s3_session {
     use super::*;
 
     use crate::common::s3::{
-        get_crt_client_auth_config_for, get_test_endpoint_config, get_test_region, get_test_s3_path,
-        get_test_sdk_client,
+        get_crt_client_auth_config_for, get_sdk_client_auth_for, get_test_endpoint_config, get_test_metadata_client,
+        get_test_region, get_test_s3_path, get_test_sdk_client,
     };
     use aws_sdk_s3::Client;
     use aws_sdk_s3::operation::head_object::HeadObjectError;
@@ -664,6 +670,10 @@ pub mod s3_session {
             .memory_pool(pool.clone());
         let client = S3CrtClient::new(client_config).unwrap();
         let runtime = Runtime::new(client.event_loop_group());
+        let metadata_client = get_test_metadata_client(get_sdk_client_auth_for(
+            &test_config.auth_config,
+            test_config.sdk_credentials.as_ref(),
+        ));
 
         let prefetcher_builder = match cache_dir {
             Some(cache_dir) => {
@@ -681,8 +691,8 @@ pub mod s3_session {
         };
 
         let mounted_session = create_fuse_session(
-            client.clone(),
             client,
+            metadata_client,
             prefetcher_builder,
             pool,
             runtime,
@@ -726,10 +736,14 @@ pub mod s3_session {
                 pool.clone(),
             );
             let runtime = Runtime::new(client.event_loop_group());
+            let metadata_client = get_test_metadata_client(get_sdk_client_auth_for(
+                &test_config.auth_config,
+                test_config.sdk_credentials.as_ref(),
+            ));
             let prefetcher_builder = Prefetcher::caching_builder(cache, client.clone());
             let mounted_session = create_fuse_session(
-                client.clone(),
                 client,
+                metadata_client,
                 prefetcher_builder,
                 pool,
                 runtime,

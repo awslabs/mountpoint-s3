@@ -6,7 +6,8 @@
 //! [MockServer::sdk_config] return configurations for an
 //! [S3CrtClient](mountpoint_s3_client::S3CrtClient) and an AWS SDK client that connect to the
 //! server over TCP. Tests add the client settings they need, such as the part size or read
-//! backpressure, and build the clients themselves. The server holds no client.
+//! backpressure, and build the clients themselves. [MockServer::metadata_client] returns the
+//! metadata client that Mountpoint's superblock uses. The server holds no client.
 //!
 //! All the clients see the same bucket, so a test can seed it once and exercise several clients.
 //!
@@ -61,21 +62,40 @@
 use std::net::SocketAddr;
 use std::num::NonZeroUsize;
 use std::ops::{Deref, DerefMut};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use aws_sdk_s3::config::retry::RetryConfig;
-use aws_sdk_s3::config::{BehaviorVersion, Credentials, Region};
+use aws_sdk_s3::config::{BehaviorVersion, Credentials, Region, SharedCredentialsProvider};
 use mountpoint_s3_client::config::{
     AddressingStyle, Allocator, CredentialsProvider, CredentialsProviderStaticOptions, EndpointConfig,
     S3ClientAuthConfig, S3ClientConfig, Uri,
 };
 use mountpoint_s3_client::types::ETag;
 use mountpoint_s3_fs::s3::S3Personality;
+use mountpoint_s3_fs::s3::sdk_client::{SdkClientAuth, SdkClientConfig, build_sdk_client};
+use mountpoint_s3_fs::s3::sdk_metadata_client::SdkMetadataClient;
 use s3_mock_server::{FaultTarget, FaultType, S3MockServer, ServerHandle};
-use tokio::runtime::Runtime;
+use tokio::runtime::{Handle, Runtime};
 
 pub use s3_mock_server::{AddObjectRequest, Error, ObjectData, Occurrence, Operation, RestoreStatus};
+
+/// A handle to the runtime of the metadata clients' requests, shared by the process's tests. It lives
+/// until the process exits, so that it outlives every client.
+fn client_runtime() -> Handle {
+    static RUNTIME: OnceLock<Runtime> = OnceLock::new();
+    RUNTIME
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .thread_name("mock-s3-clients")
+                .enable_all()
+                .build()
+                .expect("failed to create the client runtime")
+        })
+        .handle()
+        .clone()
+}
 
 /// A general purpose bucket name, which servers use unless the test sets another.
 pub const GENERAL_PURPOSE_BUCKET: &str = "test-bucket";
@@ -245,8 +265,6 @@ impl MockServer {
     /// with `S3CrtClient::new`.
     pub fn crt_client_config(&self) -> S3ClientConfig {
         let allocator = Allocator::default();
-        let endpoint =
-            Uri::new_from_str(&allocator, self.endpoint_url()).expect("the server URL should be a valid URI");
         let credentials = CredentialsProvider::new_static(
             &allocator,
             CredentialsProviderStaticOptions {
@@ -258,9 +276,7 @@ impl MockServer {
         .expect("failed to create the static credentials provider");
         S3ClientConfig::new()
             .endpoint_config(
-                EndpointConfig::new(REGION)
-                    .addressing_style(AddressingStyle::Path)
-                    .endpoint(endpoint)
+                self.endpoint_config()
                     // The CRT sends CreateSession with the bucket only in the host name, which
                     // the server cannot see. Without sessions, `S3Personality::infer_from_bucket`
                     // can't recognise directory buckets. That doesn't matter here, because tests
@@ -269,6 +285,32 @@ impl MockServer {
             )
             .auth_config(S3ClientAuthConfig::Provider(credentials))
             .max_attempts(NonZeroUsize::new(1).unwrap())
+    }
+
+    /// Returns the endpoint of this server, with path-style addressing.
+    fn endpoint_config(&self) -> EndpointConfig {
+        let endpoint = Uri::new_from_str(&Allocator::default(), self.endpoint_url())
+            .expect("the server URL should be a valid URI");
+        EndpointConfig::new(REGION)
+            .addressing_style(AddressingStyle::Path)
+            .endpoint(endpoint)
+    }
+
+    /// Returns a configuration for Mountpoint's SDK client ([build_sdk_client]) of this server:
+    /// the server's endpoint with path-style addressing, its credentials and a single attempt per
+    /// request.
+    pub fn sdk_client_config(&self) -> SdkClientConfig {
+        let credentials = Credentials::new(ACCESS_KEY, SECRET_KEY, None, None, "mock-s3-server");
+        let auth = SdkClientAuth::Provider(SharedCredentialsProvider::new(credentials));
+        SdkClientConfig::new(self.endpoint_config(), auth).max_attempts(NonZeroUsize::new(1).unwrap())
+    }
+
+    /// Returns a metadata client of this server, as Mountpoint's superblock uses: an
+    /// [SdkMetadataClient] over the client of [MockServer::sdk_client_config]. Its requests run on
+    /// a runtime that the process's tests share.
+    pub fn metadata_client(&self) -> SdkMetadataClient {
+        let client = build_sdk_client(&self.sdk_client_config()).expect("failed to create the SDK client");
+        SdkMetadataClient::new(client, client_runtime())
     }
 
     /// Returns a configuration for an SDK client of this server. It sets the endpoint, the
