@@ -541,6 +541,7 @@ mod shared_credentials_tests {
     use tokio::runtime::Handle;
 
     use super::*;
+    use crate::s3::sdk_metadata_client::SdkMetadataClient;
 
     const BUCKET: &str = "amzn-s3-demo-bucket";
     const EXPRESS_BUCKET: &str = "amzn-s3-demo-bucket--usw2-az1--x-s3";
@@ -790,6 +791,37 @@ mod shared_credentials_tests {
             }
         }
         futures::join!(sdk_head(&sdk_client, BUCKET), crt_head(&crt_client, BUCKET));
+        assert_eq!(server.new_signing_keys().await, [access_key_id(2)]);
+        assert_eq!(source.fetches(), 2);
+    }
+
+    /// A mount's metadata requests, sent by an [SdkMetadataClient] on the shared runtime, and its
+    /// data requests, sent by the CRT client, sign with the same credentials and switch to new
+    /// credentials together.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_metadata_and_data_requests_switch_credentials_together() {
+        use crate::superblock::MetadataClient as _;
+
+        let source = CountingSource::default();
+        let credentials = source.shared_credentials();
+        let server = SigningServer::start().await;
+        let sdk_auth = SdkClientAuth::SharedCredentials(credentials.clone());
+        let (sdk_client, crt_client) = clients(&server, "us-east-1", &credentials, sdk_auth);
+        let metadata_client = SdkMetadataClient::new(sdk_client, Handle::current());
+        let metadata_requests = || async {
+            let _ = metadata_client.head_object(BUCKET, KEY).await;
+            let _ = metadata_client.list_objects(BUCKET, None, "/", 1000, "").await;
+        };
+
+        metadata_requests().await;
+        assert_eq!(server.new_signing_keys().await, [access_key_id(1)]);
+        crt_head(&crt_client, BUCKET).await;
+        assert_eq!(server.new_signing_keys().await, [access_key_id(1)]);
+
+        wait_for_refresh(source.first_expiration()).await;
+        metadata_requests().await;
+        assert_eq!(server.new_signing_keys().await, [access_key_id(2)]);
+        crt_head(&crt_client, BUCKET).await;
         assert_eq!(server.new_signing_keys().await, [access_key_id(2)]);
         assert_eq!(source.fetches(), 2);
     }

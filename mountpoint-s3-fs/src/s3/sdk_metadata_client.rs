@@ -1,0 +1,842 @@
+//! A [MetadataClient] that sends the superblock's requests with an S3 client from the AWS SDK for
+//! Rust.
+
+use std::future::Future;
+use std::pin::Pin;
+use std::str::FromStr;
+use std::sync::LazyLock;
+use std::task::{Context, Poll};
+use std::time::SystemTime;
+
+use async_trait::async_trait;
+use aws_sdk_s3::config::http::HttpResponse;
+use aws_sdk_s3::config::interceptors::BeforeTransmitInterceptorContextMut;
+use aws_sdk_s3::config::{ConfigBag, Intercept, RuntimeComponents};
+use aws_sdk_s3::error::{BoxError, ProvideErrorMetadata as _, SdkError};
+use aws_sdk_s3::primitives::DateTime;
+use aws_sdk_s3::types::{Object, OptionalObjectAttributes, RequestPayer};
+use mountpoint_s3_client::error_metadata::{ClientErrorMetadata, ProvideErrorMetadata};
+use mountpoint_s3_client::types::RestoreStatus;
+use regex::Regex;
+use thiserror::Error;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc2822;
+use tokio::runtime::Handle;
+
+use crate::superblock::{HeadInfo, ListPage, ListedObject, MetadataClient, MetadataError, MetadataErrorKind};
+
+const HEAD_OBJECT: &str = "HeadObject";
+const LIST_OBJECTS: &str = "ListObjectsV2";
+const DELETE_OBJECT: &str = "DeleteObject";
+const RENAME_OBJECT: &str = "RenameObject";
+
+/// A [MetadataClient] that sends the superblock's requests with an S3 client from the AWS SDK for
+/// Rust (see [build_sdk_client](super::sdk_client::build_sdk_client)).
+///
+/// Each request's future enters the client's Tokio runtime while it is polled, so it can be polled
+/// anywhere, inside or outside a runtime. Dropping the future cancels the request.
+#[derive(Debug, Clone)]
+pub struct SdkMetadataClient {
+    /// Sends the requests.
+    client: aws_sdk_s3::Client,
+    /// The runtime the requests run on. The SDK client's futures need a Tokio runtime. The
+    /// superblock polls this client's futures on threads that aren't part of one.
+    tokio_handle: Handle,
+    /// The requester-pays setting of each request, if any.
+    request_payer: Option<RequestPayer>,
+    /// The expected bucket owner of each request, if any.
+    bucket_owner: Option<String>,
+}
+
+impl SdkMetadataClient {
+    /// A metadata client sending requests with `client` on the runtime of `tokio_handle`.
+    pub fn new(client: aws_sdk_s3::Client, tokio_handle: Handle) -> Self {
+        Self {
+            client,
+            tokio_handle,
+            request_payer: None,
+            bucket_owner: None,
+        }
+    }
+
+    /// Set the `x-amz-request-payer` value (e.g. `requester`) of HeadObject, ListObjectsV2 and
+    /// DeleteObject requests.
+    pub fn request_payer(mut self, request_payer: &str) -> Self {
+        self.request_payer = Some(RequestPayer::from(request_payer));
+        self
+    }
+
+    /// Set the expected bucket owner (`x-amz-expected-bucket-owner`) of every request.
+    pub fn bucket_owner(mut self, bucket_owner: &str) -> Self {
+        self.bucket_owner = Some(bucket_owner.to_owned());
+        self
+    }
+
+    /// Wait for `request`, entering the Tokio runtime while it is polled, as the SDK client's
+    /// futures need. Dropping the returned future drops `request`, which cancels the request.
+    async fn run<T>(&self, request: impl Future<Output = Result<T, MetadataError>> + Send) -> Result<T, MetadataError> {
+        InRuntime {
+            tokio_handle: self.tokio_handle.clone(),
+            future: Box::pin(request),
+        }
+        .await
+    }
+}
+
+#[async_trait]
+impl MetadataClient for SdkMetadataClient {
+    async fn head_object(&self, bucket: &str, key: &str) -> Result<HeadInfo, MetadataError> {
+        let request = self
+            .client
+            .head_object()
+            .bucket(bucket)
+            .key(key)
+            .set_request_payer(self.request_payer.clone())
+            .set_expected_bucket_owner(self.bucket_owner.clone());
+        self.run(async move {
+            let output = request
+                .send()
+                .await
+                .map_err(|error| request_error(HEAD_OBJECT, error, classify_head_object))?;
+            let size = output
+                .content_length
+                .ok_or_else(|| missing(HEAD_OBJECT, "Content-Length"))?;
+            Ok(HeadInfo {
+                size: u64::try_from(size).map_err(|_| invalid(HEAD_OBJECT, format!("Content-Length {size}")))?,
+                last_modified: offset_date_time(
+                    HEAD_OBJECT,
+                    output
+                        .last_modified
+                        .ok_or_else(|| missing(HEAD_OBJECT, "Last-Modified"))?,
+                )?,
+                etag: output.e_tag.ok_or_else(|| missing(HEAD_OBJECT, "ETag"))?,
+                storage_class: output.storage_class.map(|class| class.as_str().to_owned()),
+                restore_status: output
+                    .restore
+                    .map(|header| parse_restore_header(&header).ok_or_else(|| invalid(HEAD_OBJECT, header)))
+                    .transpose()?,
+            })
+        })
+        .await
+    }
+
+    async fn list_objects(
+        &self,
+        bucket: &str,
+        continuation_token: Option<&str>,
+        delimiter: &str,
+        max_keys: usize,
+        prefix: &str,
+    ) -> Result<ListPage, MetadataError> {
+        let request = self
+            .client
+            .list_objects_v2()
+            .bucket(bucket)
+            .set_continuation_token(continuation_token.map(str::to_owned))
+            .delimiter(delimiter)
+            .max_keys(i32::try_from(max_keys).unwrap_or(i32::MAX))
+            .prefix(prefix)
+            .optional_object_attributes(OptionalObjectAttributes::RestoreStatus)
+            .set_request_payer(self.request_payer.clone())
+            .set_expected_bucket_owner(self.bucket_owner.clone());
+        self.run(async move {
+            let output = request
+                .send()
+                .await
+                .map_err(|error| request_error(LIST_OBJECTS, error, |_, _| MetadataErrorKind::Other))?;
+            // A truncated page without a continuation token would end the listing early.
+            let truncated = output
+                .is_truncated
+                .ok_or_else(|| missing(LIST_OBJECTS, "IsTruncated"))?;
+            if truncated != output.next_continuation_token.is_some() {
+                return Err(invalid(LIST_OBJECTS, "IsTruncated doesn't match NextContinuationToken"));
+            }
+            Ok(ListPage {
+                objects: output
+                    .contents
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(listed_object)
+                    .collect::<Result<_, _>>()?,
+                common_prefixes: output
+                    .common_prefixes
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|prefix| prefix.prefix.ok_or_else(|| missing(LIST_OBJECTS, "Prefix")))
+                    .collect::<Result<_, _>>()?,
+                next_continuation_token: output.next_continuation_token,
+            })
+        })
+        .await
+    }
+
+    async fn delete_object(&self, bucket: &str, key: &str) -> Result<(), MetadataError> {
+        let request = self
+            .client
+            .delete_object()
+            .bucket(bucket)
+            .key(key)
+            .set_request_payer(self.request_payer.clone())
+            .set_expected_bucket_owner(self.bucket_owner.clone());
+        self.run(async move {
+            request
+                .send()
+                .await
+                .map(|_| ())
+                .map_err(|error| request_error(DELETE_OBJECT, error, |_, _| MetadataErrorKind::Other))
+        })
+        .await
+    }
+
+    async fn rename_object(
+        &self,
+        bucket: &str,
+        src_key: &str,
+        dst_key: &str,
+        overwrite: bool,
+    ) -> Result<(), MetadataError> {
+        // No requester-pays setting: the SDK doesn't model it for RenameObject, and directory buckets,
+        // the only buckets that support RenameObject, don't support Requester Pays (see
+        // https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-express-differences.html#s3-express-differences-unsupported-features).
+        // The SDK fills in a client token (`x-amz-client-token`) for each request, kept across retries.
+        let mut request = self
+            .client
+            .rename_object()
+            .bucket(bucket)
+            .key(dst_key)
+            .rename_source(src_key)
+            .set_destination_if_none_match((!overwrite).then(|| "*".to_owned()))
+            .customize();
+        if let Some(bucket_owner) = &self.bucket_owner {
+            request = request.interceptor(ExpectedBucketOwner(bucket_owner.clone()));
+        }
+        self.run(async move {
+            request
+                .send()
+                .await
+                .map(|_| ())
+                .map_err(|error| request_error(RENAME_OBJECT, error, classify_rename_object))
+        })
+        .await
+    }
+}
+
+/// Adds the expected bucket owner to RenameObject requests: the SDK doesn't model it there, but S3
+/// Express One Zone checks it. A value that isn't a valid header value fails the request.
+#[derive(Debug)]
+struct ExpectedBucketOwner(String);
+
+impl Intercept for ExpectedBucketOwner {
+    fn name(&self) -> &'static str {
+        "ExpectedBucketOwner"
+    }
+
+    fn modify_before_signing(
+        &self,
+        context: &mut BeforeTransmitInterceptorContextMut<'_>,
+        _runtime_components: &RuntimeComponents,
+        _cfg: &mut ConfigBag,
+    ) -> Result<(), BoxError> {
+        context
+            .request_mut()
+            .headers_mut()
+            .try_insert("x-amz-expected-bucket-owner", self.0.clone())?;
+        Ok(())
+    }
+}
+
+/// A future that enters a Tokio runtime each time it is polled.
+struct InRuntime<F> {
+    tokio_handle: Handle,
+    future: Pin<Box<F>>,
+}
+
+impl<F: Future> Future for InRuntime<F> {
+    type Output = F::Output;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<F::Output> {
+        let this = self.get_mut();
+        let _guard = this.tokio_handle.enter();
+        this.future.as_mut().poll(cx)
+    }
+}
+
+/// The failures of an [SdkMetadataClient] request, the source of its [MetadataError]s.
+#[derive(Debug, Error)]
+enum SdkMetadataError {
+    /// The SDK client returned an error.
+    #[error("{operation} request failed")]
+    Request {
+        operation: &'static str,
+        meta: ClientErrorMetadata,
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+    /// The response is missing a field the superblock needs, or has an invalid value.
+    #[error("invalid {operation} response: {reason}")]
+    InvalidResponse { operation: &'static str, reason: String },
+}
+
+impl ProvideErrorMetadata for SdkMetadataError {
+    fn meta(&self) -> ClientErrorMetadata {
+        match self {
+            SdkMetadataError::Request { meta, .. } => meta.clone(),
+            SdkMetadataError::InvalidResponse { .. } => ClientErrorMetadata::default(),
+        }
+    }
+}
+
+/// A [MetadataError] for an SDK error, of the kind `classify` gives for the response's HTTP status
+/// and S3 error code, if any.
+fn request_error<E>(
+    operation: &'static str,
+    error: SdkError<E, HttpResponse>,
+    classify: impl FnOnce(Option<u16>, Option<&str>) -> MetadataErrorKind,
+) -> MetadataError
+where
+    E: aws_sdk_s3::error::ProvideErrorMetadata + std::error::Error + Send + Sync + 'static,
+{
+    let status = error.raw_response().map(|response| response.status().as_u16());
+    let kind = classify(status, error.code());
+    let meta = ClientErrorMetadata {
+        http_code: status.map(i32::from),
+        error_code: error.code().map(str::to_owned),
+        error_message: error.message().map(str::to_owned),
+    };
+    MetadataError::new(
+        kind,
+        SdkMetadataError::Request {
+            operation,
+            meta,
+            source: Box::new(error),
+        },
+    )
+}
+
+/// HeadObject responses have no body: the status alone tells a missing object.
+fn classify_head_object(status: Option<u16>, _code: Option<&str>) -> MetadataErrorKind {
+    match status {
+        Some(404) => MetadataErrorKind::NotFound,
+        _ => MetadataErrorKind::Other,
+    }
+}
+
+fn classify_rename_object(status: Option<u16>, code: Option<&str>) -> MetadataErrorKind {
+    match (status, code) {
+        (Some(404), _) => MetadataErrorKind::NotFound,
+        (Some(412), _) => MetadataErrorKind::PreconditionFailed,
+        (Some(501), _) => MetadataErrorKind::NotImplemented,
+        (_, Some("KeyTooLong")) => MetadataErrorKind::KeyTooLong,
+        _ => MetadataErrorKind::Other,
+    }
+}
+
+fn invalid(operation: &'static str, reason: impl Into<String>) -> MetadataError {
+    MetadataError::new(
+        MetadataErrorKind::Other,
+        SdkMetadataError::InvalidResponse {
+            operation,
+            reason: reason.into(),
+        },
+    )
+}
+
+fn missing(operation: &'static str, field: &str) -> MetadataError {
+    invalid(operation, format!("no {field}"))
+}
+
+fn offset_date_time(operation: &'static str, date_time: DateTime) -> Result<OffsetDateTime, MetadataError> {
+    OffsetDateTime::from_unix_timestamp_nanos(date_time.as_nanos())
+        .map_err(|_| invalid(operation, format!("date {date_time}")))
+}
+
+fn system_time(operation: &'static str, date_time: DateTime) -> Result<SystemTime, MetadataError> {
+    SystemTime::try_from(date_time).map_err(|_| invalid(operation, format!("date {date_time}")))
+}
+
+fn listed_object(object: Object) -> Result<ListedObject, MetadataError> {
+    let size = object.size.ok_or_else(|| missing(LIST_OBJECTS, "Size"))?;
+    let restore_status = match object.restore_status {
+        None => None,
+        Some(status) if status.is_restore_in_progress == Some(true) => Some(RestoreStatus::InProgress),
+        Some(status) => Some(RestoreStatus::Restored {
+            expiry: system_time(
+                LIST_OBJECTS,
+                status
+                    .restore_expiry_date
+                    .ok_or_else(|| missing(LIST_OBJECTS, "RestoreExpiryDate"))?,
+            )?,
+        }),
+    };
+    Ok(ListedObject {
+        key: object.key.ok_or_else(|| missing(LIST_OBJECTS, "Key"))?,
+        size: u64::try_from(size).map_err(|_| invalid(LIST_OBJECTS, format!("Size {size}")))?,
+        last_modified: offset_date_time(
+            LIST_OBJECTS,
+            object
+                .last_modified
+                .ok_or_else(|| missing(LIST_OBJECTS, "LastModified"))?,
+        )?,
+        etag: object.e_tag.ok_or_else(|| missing(LIST_OBJECTS, "ETag"))?,
+        storage_class: object.storage_class.map(|class| class.as_str().to_owned()),
+        restore_status,
+    })
+}
+
+/// `x-amz-restore` of a restore in progress, e.g. `ongoing-request="true"`.
+static RESTORE_IN_PROGRESS_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"^ongoing-request="(?<ongoing>[^"]*)"$"#).unwrap());
+
+/// `x-amz-restore` of a completed restore, e.g.
+/// `ongoing-request="false", expiry-date="Fri, 21 Dec 2012 00:00:00 GMT"`.
+static RESTORE_DONE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"^ongoing-request="[^"]*",\s*expiry-date="(?<expiry>[^"]*)"$"#).unwrap());
+
+/// The restore status in an `x-amz-restore` header, or `None` if the header is invalid.
+fn parse_restore_header(header: &str) -> Option<RestoreStatus> {
+    if let Some(caps) = RESTORE_IN_PROGRESS_RE.captures(header) {
+        // A completed restore always has an expiry date.
+        return bool::from_str(&caps["ongoing"])
+            .ok()
+            .filter(|ongoing| *ongoing)
+            .map(|_| RestoreStatus::InProgress);
+    }
+    let caps = RESTORE_DONE_RE.captures(header)?;
+    let expiry = OffsetDateTime::parse(&caps["expiry"], &Rfc2822).ok()?;
+    Some(RestoreStatus::Restored { expiry: expiry.into() })
+}
+
+#[cfg(test)]
+mod tests {
+    //! The requests [SdkMetadataClient] sends and how it reads their responses, with a local HTTP
+    //! server standing in for S3. As in the superblock, the client's futures are polled outside the
+    //! Tokio runtime its requests run on.
+
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use aws_sdk_s3::config::http::HttpRequest;
+    use aws_sdk_s3::config::{Credentials, HttpClient, IntoShared, RuntimeComponents, SharedCredentialsProvider};
+    use aws_smithy_runtime_api::client::http::{
+        HttpConnector, HttpConnectorFuture, HttpConnectorSettings, SharedHttpConnector,
+    };
+    use futures::FutureExt as _;
+    use futures::executor::block_on;
+    use mountpoint_s3_client::config::{Allocator, EndpointConfig, Uri};
+    use test_case::test_case;
+    use time::macros::datetime;
+    use wiremock::matchers::{method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::*;
+    use crate::s3::sdk_client::{SdkClientAuth, SdkClientConfig, build_sdk_client};
+
+    const BUCKET: &str = "amzn-s3-demo-bucket";
+    const BUCKET_OWNER: &str = "111122223333";
+
+    /// A local HTTP server, and the runtime the client's requests run on.
+    struct Fixture {
+        server: MockServer,
+        runtime: tokio::runtime::Runtime,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .enable_all()
+                .build()
+                .unwrap();
+            let server = runtime.block_on(MockServer::start());
+            Self { server, runtime }
+        }
+
+        fn respond(&self, mock: Mock) {
+            self.runtime.block_on(mock.mount(&self.server));
+        }
+
+        fn sdk_client(&self) -> aws_sdk_s3::Client {
+            let uri = Uri::new_from_str(&Allocator::default(), self.server.uri()).unwrap();
+            let endpoint_config = EndpointConfig::new("us-east-1").endpoint(uri);
+            let credentials = Credentials::new("AKIAIOSFODNN7EXAMPLE", "secret", None, None, "test");
+            let auth = SdkClientAuth::Provider(SharedCredentialsProvider::new(credentials));
+            build_sdk_client(&SdkClientConfig::new(endpoint_config, auth)).unwrap()
+        }
+
+        /// A client that sends requester-pays and expected-bucket-owner settings.
+        fn client(&self) -> SdkMetadataClient {
+            SdkMetadataClient::new(self.sdk_client(), self.runtime.handle().clone())
+                .request_payer("requester")
+                .bucket_owner(BUCKET_OWNER)
+        }
+
+        /// The only request the server received.
+        fn request(&self) -> wiremock::Request {
+            let mut requests = self.runtime.block_on(self.server.received_requests()).unwrap();
+            assert_eq!(requests.len(), 1, "expected one request: {requests:?}");
+            requests.remove(0)
+        }
+    }
+
+    fn header<'a>(request: &'a wiremock::Request, name: &str) -> Option<&'a str> {
+        request.headers.get(name).map(|value| value.to_str().unwrap())
+    }
+
+    fn query(request: &wiremock::Request) -> Vec<(String, String)> {
+        let mut query: Vec<_> = request.url.query_pairs().map(|(k, v)| (k.into(), v.into())).collect();
+        query.sort();
+        query
+    }
+
+    fn error_body(code: &str) -> String {
+        format!("<Error><Code>{code}</Code><Message>{code} message</Message></Error>")
+    }
+
+    #[test]
+    fn test_head_object() {
+        let fixture = Fixture::new();
+        fixture.respond(
+            Mock::given(method("HEAD"))
+                .and(path(format!("/{BUCKET}/dir/key")))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .insert_header("content-length", "5")
+                        .insert_header("last-modified", "Fri, 21 Dec 2012 00:00:00 GMT")
+                        .insert_header("etag", "\"etag\"")
+                        .insert_header("x-amz-storage-class", "GLACIER")
+                        .insert_header(
+                            "x-amz-restore",
+                            r#"ongoing-request="false", expiry-date="Sat, 22 Dec 2012 00:00:00 GMT""#,
+                        ),
+                ),
+        );
+
+        let head = block_on(fixture.client().head_object(BUCKET, "dir/key")).unwrap();
+        assert_eq!(head.size, 5);
+        assert_eq!(head.last_modified, datetime!(2012-12-21 00:00:00 UTC));
+        assert_eq!(head.etag, "\"etag\"");
+        assert_eq!(head.storage_class.as_deref(), Some("GLACIER"));
+        let Some(RestoreStatus::Restored { expiry }) = head.restore_status else {
+            panic!("unexpected restore status: {:?}", head.restore_status);
+        };
+        assert_eq!(OffsetDateTime::from(expiry), datetime!(2012-12-22 00:00:00 UTC));
+
+        let request = fixture.request();
+        assert_eq!(header(&request, "x-amz-request-payer"), Some("requester"));
+        assert_eq!(header(&request, "x-amz-expected-bucket-owner"), Some(BUCKET_OWNER));
+        assert_eq!(header(&request, "x-amz-checksum-mode"), None);
+    }
+
+    #[test]
+    fn test_head_object_standard_storage_class() {
+        let fixture = Fixture::new();
+        fixture.respond(
+            Mock::given(method("HEAD")).respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-length", "0")
+                    .insert_header("last-modified", "Fri, 21 Dec 2012 00:00:00 GMT")
+                    .insert_header("etag", "\"etag\""),
+            ),
+        );
+
+        let head = block_on(fixture.client().head_object(BUCKET, "key")).unwrap();
+        assert_eq!(head.size, 0);
+        assert_eq!(head.storage_class, None);
+        assert!(head.restore_status.is_none());
+    }
+
+    #[test]
+    fn test_head_object_invalid_restore_header() {
+        let fixture = Fixture::new();
+        fixture.respond(
+            Mock::given(method("HEAD")).respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-length", "5")
+                    .insert_header("last-modified", "Fri, 21 Dec 2012 00:00:00 GMT")
+                    .insert_header("etag", "\"etag\"")
+                    .insert_header("x-amz-restore", r#"ongoing-request="false""#),
+            ),
+        );
+
+        let error = block_on(fixture.client().head_object(BUCKET, "key")).unwrap_err();
+        assert_eq!(error.kind(), &MetadataErrorKind::Other);
+    }
+
+    const LIST_RESPONSE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+  <Name>amzn-s3-demo-bucket</Name><Prefix>dir/</Prefix><Delimiter>/</Delimiter><MaxKeys>1000</MaxKeys>
+  <KeyCount>4</KeyCount><IsTruncated>true</IsTruncated><NextContinuationToken>next</NextContinuationToken>
+  <Contents>
+    <Key>dir/a</Key><LastModified>2012-12-21T00:00:00.123Z</LastModified><ETag>&quot;etag-a&quot;</ETag>
+    <Size>5</Size><StorageClass>STANDARD</StorageClass>
+  </Contents>
+  <Contents>
+    <Key>dir/b</Key><LastModified>2012-12-21T00:00:00.000Z</LastModified><ETag>&quot;etag-b&quot;</ETag>
+    <Size>7</Size><StorageClass>GLACIER</StorageClass>
+    <RestoreStatus><IsRestoreInProgress>false</IsRestoreInProgress><RestoreExpiryDate>2012-12-22T00:00:00.000Z</RestoreExpiryDate></RestoreStatus>
+  </Contents>
+  <Contents>
+    <Key>dir/c</Key><LastModified>2012-12-21T00:00:00.000Z</LastModified><ETag>&quot;etag-c&quot;</ETag>
+    <Size>0</Size><StorageClass>DEEP_ARCHIVE</StorageClass>
+    <RestoreStatus><IsRestoreInProgress>true</IsRestoreInProgress></RestoreStatus>
+  </Contents>
+  <CommonPrefixes><Prefix>dir/sub/</Prefix></CommonPrefixes>
+</ListBucketResult>"#;
+
+    #[test]
+    fn test_list_objects() {
+        let fixture = Fixture::new();
+        fixture.respond(
+            Mock::given(method("GET"))
+                .and(path(format!("/{BUCKET}/")))
+                .and(query_param("list-type", "2"))
+                .respond_with(ResponseTemplate::new(200).set_body_string(LIST_RESPONSE)),
+        );
+
+        let page = block_on(fixture.client().list_objects(BUCKET, Some("token"), "/", 1000, "dir/")).unwrap();
+        assert_eq!(page.common_prefixes, ["dir/sub/"]);
+        assert_eq!(page.next_continuation_token.as_deref(), Some("next"));
+        let [a, b, c] = &page.objects[..] else {
+            panic!("unexpected objects: {:?}", page.objects);
+        };
+        assert_eq!(
+            (a.key.as_str(), a.size, a.etag.as_str(), a.storage_class.as_deref()),
+            ("dir/a", 5, "\"etag-a\"", Some("STANDARD"))
+        );
+        assert_eq!(a.last_modified, datetime!(2012-12-21 00:00:00.123 UTC));
+        assert!(a.restore_status.is_none());
+        let Some(RestoreStatus::Restored { expiry }) = b.restore_status else {
+            panic!("unexpected restore status: {:?}", b.restore_status);
+        };
+        assert_eq!(OffsetDateTime::from(expiry), datetime!(2012-12-22 00:00:00 UTC));
+        assert!(matches!(c.restore_status, Some(RestoreStatus::InProgress)));
+
+        let request = fixture.request();
+        let expected_query = [
+            ("continuation-token", "token"),
+            ("delimiter", "/"),
+            ("list-type", "2"),
+            ("max-keys", "1000"),
+            ("prefix", "dir/"),
+        ]
+        .map(|(k, v)| (k.to_owned(), v.to_owned()));
+        assert_eq!(query(&request), expected_query);
+        assert_eq!(
+            header(&request, "x-amz-optional-object-attributes"),
+            Some("RestoreStatus")
+        );
+        assert_eq!(header(&request, "x-amz-request-payer"), Some("requester"));
+        assert_eq!(header(&request, "x-amz-expected-bucket-owner"), Some(BUCKET_OWNER));
+    }
+
+    #[test]
+    fn test_delete_object() {
+        let fixture = Fixture::new();
+        fixture.respond(
+            Mock::given(method("DELETE"))
+                .and(path(format!("/{BUCKET}/dir/key")))
+                .respond_with(ResponseTemplate::new(204)),
+        );
+
+        block_on(fixture.client().delete_object(BUCKET, "dir/key")).unwrap();
+
+        let request = fixture.request();
+        assert_eq!(header(&request, "x-amz-request-payer"), Some("requester"));
+        assert_eq!(header(&request, "x-amz-expected-bucket-owner"), Some(BUCKET_OWNER));
+    }
+
+    #[test_case(true; "overwrite")]
+    #[test_case(false; "no overwrite")]
+    fn test_rename_object(overwrite: bool) {
+        let fixture = Fixture::new();
+        fixture.respond(
+            Mock::given(method("PUT"))
+                .and(path(format!("/{BUCKET}/dir/dst")))
+                .and(query_param("renameObject", ""))
+                .respond_with(ResponseTemplate::new(200)),
+        );
+
+        block_on(fixture.client().rename_object(BUCKET, "dir/src", "dir/dst", overwrite)).unwrap();
+
+        let request = fixture.request();
+        assert_eq!(header(&request, "x-amz-rename-source"), Some("dir/src"));
+        let expected_if_none_match = (!overwrite).then_some("*");
+        assert_eq!(header(&request, "if-none-match"), expected_if_none_match);
+        assert!(header(&request, "x-amz-client-token").is_some_and(|token| !token.is_empty()));
+        assert_eq!(header(&request, "x-amz-expected-bucket-owner"), Some(BUCKET_OWNER));
+        assert_eq!(header(&request, "x-amz-request-payer"), None);
+    }
+
+    #[test_case(true, None; "truncated without token")]
+    #[test_case(false, Some("next"); "not truncated with token")]
+    fn test_list_objects_truncation_mismatch(truncated: bool, token: Option<&str>) {
+        let fixture = Fixture::new();
+        let token = token
+            .map(|t| format!("<NextContinuationToken>{t}</NextContinuationToken>"))
+            .unwrap_or_default();
+        let body = format!(
+            "<ListBucketResult><Name>{BUCKET}</Name><IsTruncated>{truncated}</IsTruncated>{token}</ListBucketResult>"
+        );
+        fixture.respond(Mock::given(method("GET")).respond_with(ResponseTemplate::new(200).set_body_string(body)));
+
+        let error = block_on(fixture.client().list_objects(BUCKET, None, "/", 1000, "")).unwrap_err();
+        assert_eq!(error.kind(), &MetadataErrorKind::Other);
+    }
+
+    /// The superblock's operations, to send each one to a server that answers with an error.
+    #[derive(Debug, Clone, Copy)]
+    enum Operation {
+        Head,
+        List,
+        Delete,
+        Rename,
+    }
+
+    #[test_case(Operation::Head, 404, None, MetadataErrorKind::NotFound; "head not found")]
+    #[test_case(Operation::Head, 403, None, MetadataErrorKind::Other; "head forbidden")]
+    #[test_case(Operation::List, 404, Some("NoSuchBucket"), MetadataErrorKind::Other; "list no such bucket")]
+    #[test_case(Operation::Delete, 403, Some("AccessDenied"), MetadataErrorKind::Other; "delete access denied")]
+    #[test_case(Operation::Rename, 404, Some("NoSuchKey"), MetadataErrorKind::NotFound; "rename no such key")]
+    #[test_case(Operation::Rename, 412, Some("PreconditionFailed"), MetadataErrorKind::PreconditionFailed; "rename precondition failed")]
+    #[test_case(Operation::Rename, 501, Some("NotImplemented"), MetadataErrorKind::NotImplemented; "rename not implemented")]
+    #[test_case(Operation::Rename, 400, Some("KeyTooLong"), MetadataErrorKind::KeyTooLong; "rename key too long")]
+    #[test_case(Operation::Rename, 400, Some("InvalidRequest"), MetadataErrorKind::Other; "rename invalid request")]
+    fn test_errors(operation: Operation, status: u16, code: Option<&str>, expected_kind: MetadataErrorKind) {
+        let fixture = Fixture::new();
+        let response = ResponseTemplate::new(status);
+        let response = match code {
+            Some(code) => response.set_body_string(error_body(code)),
+            None => response,
+        };
+        fixture.respond(Mock::given(wiremock::matchers::any()).respond_with(response));
+
+        let client = fixture.client();
+        let error = block_on(async {
+            match operation {
+                Operation::Head => client.head_object(BUCKET, "key").await.map(|_| ()),
+                Operation::List => client.list_objects(BUCKET, None, "/", 1000, "").await.map(|_| ()),
+                Operation::Delete => client.delete_object(BUCKET, "key").await,
+                Operation::Rename => client.rename_object(BUCKET, "src", "dst", false).await,
+            }
+        })
+        .unwrap_err();
+
+        assert_eq!(error.kind(), &expected_kind);
+        let meta = error.meta();
+        assert_eq!(meta.http_code, Some(status.into()));
+        // Without an error body (HeadObject), the SDK may set an error code of its own.
+        if let Some(code) = code {
+            assert_eq!(meta.error_code.as_deref(), Some(code));
+            assert_eq!(meta.error_message, Some(format!("{code} message")));
+        }
+    }
+
+    /// A bucket owner that isn't a valid header value fails each request before it is sent.
+    #[test]
+    fn test_invalid_bucket_owner() {
+        let fixture = Fixture::new();
+        fixture.respond(Mock::given(wiremock::matchers::any()).respond_with(ResponseTemplate::new(200)));
+        let client =
+            SdkMetadataClient::new(fixture.sdk_client(), fixture.runtime.handle().clone()).bucket_owner("1111\n");
+
+        let head = block_on(client.head_object(BUCKET, "key")).unwrap_err();
+        assert_eq!(head.kind(), &MetadataErrorKind::Other);
+        let rename = block_on(client.rename_object(BUCKET, "src", "dst", true)).unwrap_err();
+        assert_eq!(rename.kind(), &MetadataErrorKind::Other);
+        assert!(
+            fixture
+                .runtime
+                .block_on(fixture.server.received_requests())
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    /// An HTTP client that never answers. It reports each request it receives, and when the request
+    /// is dropped.
+    #[derive(Debug, Clone)]
+    struct UnresponsiveHttpClient {
+        received: mpsc::SyncSender<()>,
+        dropped: mpsc::SyncSender<()>,
+    }
+
+    /// Reports when the request holding it is dropped.
+    struct DropReporter(mpsc::SyncSender<()>);
+
+    impl Drop for DropReporter {
+        fn drop(&mut self) {
+            let _ = self.0.send(());
+        }
+    }
+
+    impl HttpConnector for UnresponsiveHttpClient {
+        fn call(&self, _request: HttpRequest) -> HttpConnectorFuture {
+            let reporter = DropReporter(self.dropped.clone());
+            self.received.send(()).unwrap();
+            HttpConnectorFuture::new(async move {
+                let _reporter = reporter;
+                std::future::pending().await
+            })
+        }
+    }
+
+    impl HttpClient for UnresponsiveHttpClient {
+        fn http_connector(
+            &self,
+            _settings: &HttpConnectorSettings,
+            _components: &RuntimeComponents,
+        ) -> SharedHttpConnector {
+            self.clone().into_shared()
+        }
+    }
+
+    #[test]
+    fn test_dropping_a_request_cancels_it() {
+        let fixture = Fixture::new();
+        let (received, received_rx) = mpsc::sync_channel(1);
+        let (dropped, dropped_rx) = mpsc::sync_channel(1);
+        let http_client = UnresponsiveHttpClient { received, dropped };
+        let sdk_client = fixture.sdk_client();
+        let sdk_client =
+            aws_sdk_s3::Client::from_conf(sdk_client.config().to_builder().http_client(http_client).build());
+        let client = SdkMetadataClient::new(sdk_client, fixture.runtime.handle().clone());
+
+        let mut request = client.head_object(BUCKET, "key");
+        assert!((&mut request).now_or_never().is_none());
+        received_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the request should be sent");
+        assert_eq!(dropped_rx.try_recv(), Err(mpsc::TryRecvError::Empty));
+
+        drop(request);
+        dropped_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("dropping the future should cancel the request");
+    }
+
+    #[test_case(r#"ongoing-request="false", expiry-date="Fri, 21 Dec 2012 00:00:00 GMT""#; "from documentation")]
+    #[test_case(r#"ongoing-request="false",expiry-date="Fri, 21 Dec 2012 00:00:00 GMT""#; "no whitespace")]
+    #[test_case("ongoing-request=\"false\",   \t   \t  expiry-date=\"Fri, 21 Dec 2012 00:00:00 GMT\""; "lots of whitespaces")]
+    fn test_parse_restore_header_done(header: &str) {
+        let Some(RestoreStatus::Restored { expiry }) = parse_restore_header(header) else {
+            panic!("unexpected restore status");
+        };
+        assert_eq!(OffsetDateTime::from(expiry), datetime!(2012-12-21 00:00:00 UTC));
+    }
+
+    #[test]
+    fn test_parse_restore_header_in_progress() {
+        assert!(matches!(
+            parse_restore_header(r#"ongoing-request="true""#),
+            Some(RestoreStatus::InProgress)
+        ));
+    }
+
+    #[test_case(r#"ongoing-request="false", expiry-date="not a date""#; "not a date")]
+    #[test_case(r#"ongoing-request="false""#; "done without expiry")]
+    #[test_case(r#"ongoing-request="maybe""#; "not a boolean")]
+    #[test_case(""; "empty")]
+    fn test_parse_restore_header_invalid(header: &str) {
+        assert!(parse_restore_header(header).is_none());
+    }
+}

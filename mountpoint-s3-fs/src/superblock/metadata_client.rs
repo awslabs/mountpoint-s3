@@ -6,6 +6,8 @@
 //! Each implementation translates its client's types into these:
 //!
 //! * every [ObjectClient] (e.g. `S3CrtClient`), through a blanket implementation;
+//! * [SdkMetadataClient](crate::s3::sdk_metadata_client::SdkMetadataClient), over an S3 client
+//!   from the AWS SDK for Rust;
 //! * [InMemoryMetadata], a synchronous in-memory backend for tests.
 
 use std::fmt;
