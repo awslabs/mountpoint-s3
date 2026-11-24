@@ -9,6 +9,7 @@
 * `S3RequestError::NoSigningCredentials` is also the error when a delegate credentials provider fails a query that the client makes itself, as for S3 Express One Zone sessions. Its message no longer says to see the CRT debug logs.
 
 * Add `ThroughputMockClient::mock_bucket`, the bucket the client serves, to share its state with other in-memory views.
+* Add `config::INITIAL_RETRY_BACKOFF` (500 ms) and `config::MAX_RETRY_BACKOFF` (20 s), the backoff with which `S3CrtClient` retries failed requests.
 
 ## v0.23.0 (November 12, 2026)
 

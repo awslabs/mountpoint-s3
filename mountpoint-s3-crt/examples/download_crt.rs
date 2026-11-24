@@ -123,6 +123,7 @@ impl CrtClient {
             mode: RetryMode::Standard,
             max_retries: 3,
             backoff_scale_factor: Duration::from_millis(500),
+            max_backoff: Duration::from_secs(20),
             jitter_mode: ExponentialBackoffJitterMode::Full,
         });
         client_config.throughput_target_gbps(config.throughput_target_gbps);

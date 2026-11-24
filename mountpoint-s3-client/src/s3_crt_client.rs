@@ -98,6 +98,14 @@ macro_rules! event {
     }
 }
 
+/// The backoff before the first retry of a failed request. Before each retry, [S3CrtClient] waits
+/// for a random delay of up to a backoff that starts at this value and doubles for each later
+/// retry, up to [MAX_RETRY_BACKOFF] (exponential backoff with full jitter).
+pub const INITIAL_RETRY_BACKOFF: Duration = Duration::from_millis(500);
+
+/// The largest backoff before a retry of a failed request (see [INITIAL_RETRY_BACKOFF]).
+pub const MAX_RETRY_BACKOFF: Duration = Duration::from_secs(20);
+
 /// Configurations for the CRT-based S3 client
 #[derive(Debug, Clone)]
 pub struct S3ClientConfig {
@@ -619,7 +627,8 @@ impl S3CrtClientInner {
             // Max *attempts* includes the initial attempt, the CRT's max *retries* does not, so
             // decrement by one
             max_retries: max_attempts - 1,
-            backoff_scale_factor: Duration::from_millis(500),
+            backoff_scale_factor: INITIAL_RETRY_BACKOFF,
+            max_backoff: MAX_RETRY_BACKOFF,
             jitter_mode: ExponentialBackoffJitterMode::Full,
         });
 

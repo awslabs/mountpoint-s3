@@ -254,6 +254,8 @@ impl ClientConfig {
             // `NoSigning` (`--no-sign-request`): neither client signs its requests.
             None => (S3ClientAuthConfig::NoSigning, SdkClientAuth::NoSigning),
         };
+        let max_attempts = max_attempts()?;
+        let retry_quota = !disable_retry_quota();
         let mut client_config = S3ClientConfig::new()
             .auth_config(auth_config)
             .throughput_target_gbps(self.throughput_target.value())
@@ -275,14 +277,7 @@ impl ClientConfig {
         if let Some(tls_config) = self.tls_config {
             client_config = client_config.tls_config(tls_config);
         }
-        // Transient errors are really bad for file systems (applications don't usually expect them), so
-        // let's be more stubborn than the SDK default. With the CRT defaults of 500ms backoff, full
-        // jitter, and 20s max backoff time, 10 attempts will take an average of 55 seconds.
-        client_config = client_config.max_attempts(NonZeroUsize::new(10).unwrap());
-
-        if disable_retry_quota() {
-            client_config = client_config.retry_quota(false);
-        }
+        client_config = client_config.max_attempts(max_attempts).retry_quota(retry_quota);
 
         const ENV_VAR_KEY_CRT_ELG_THREADS: &str = "UNSTABLE_CRT_EVENTLOOP_THREADS";
         if let Some(crt_elg_threads) = std::env::var_os(ENV_VAR_KEY_CRT_ELG_THREADS) {
@@ -325,7 +320,9 @@ impl ClientConfig {
 
         // From the endpoint configuration of the CRT client, which the bucket check may have
         // moved to the bucket's region.
-        let sdk_client_config = SdkClientConfig::new(client.endpoint_config(), sdk_auth);
+        let sdk_client_config = SdkClientConfig::new(client.endpoint_config(), sdk_auth)
+            .max_attempts(max_attempts)
+            .retry_quota(retry_quota);
         let sdk_client = build_sdk_client(&sdk_client_config).context("Failed to create the S3 metadata client")?;
         let mut metadata_client = SdkMetadataClient::new(sdk_client, tokio_handle);
         if self.requester_pays {
@@ -358,7 +355,27 @@ impl ClientConfig {
     }
 }
 
-/// Return whether the S3 client should retry failed requests without a retry quota.
+/// The maximum number of attempts of each S3 request, for both clients: `AWS_MAX_ATTEMPTS` if it is
+/// set, or else 10.
+///
+/// # Errors
+/// Values of `AWS_MAX_ATTEMPTS` that are not positive integers are rejected.
+fn max_attempts() -> anyhow::Result<NonZeroUsize> {
+    // Transient errors are really bad for file systems: applications don't usually expect them.
+    // Mountpoint makes more attempts than the SDK default. With backoffs of up to 500 ms before the
+    // first retry, doubling up to 20 s, and full jitter, the 9 retries of 10 attempts wait about 46 s
+    // in all on average.
+    const DEFAULT_MAX_ATTEMPTS: NonZeroUsize = NonZeroUsize::new(10).unwrap();
+    let Some(value) = env::var_os("AWS_MAX_ATTEMPTS") else {
+        return Ok(DEFAULT_MAX_ATTEMPTS);
+    };
+    value
+        .to_str()
+        .and_then(|value| value.parse().ok())
+        .with_context(|| format!("AWS_MAX_ATTEMPTS must be a positive integer, got {value:?}"))
+}
+
+/// Return whether both S3 clients should retry failed requests without a retry quota.
 fn disable_retry_quota() -> bool {
     const ENV_VAR_KEY: &str = "UNSTABLE_MOUNTPOINT_DISABLE_RETRY_QUOTA";
     let disable = env::var_os(ENV_VAR_KEY).is_some_and(|x| x.eq_ignore_ascii_case("TRUE") || x == "1");

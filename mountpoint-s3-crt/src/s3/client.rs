@@ -161,6 +161,8 @@ impl ClientConfig {
         // The S3 client stores max retries as a `uint32_t`.
         inner.max_retries = retry_config.max_retries.min(u32::MAX as usize);
         inner.backoff_scale_factor_ms = retry_config.backoff_scale_factor.as_millis().min(u32::MAX as u128) as u32;
+        // The S3 client takes the maximum backoff in whole seconds.
+        inner.max_backoff_secs = retry_config.max_backoff.as_secs().min(u32::MAX as u64) as u32;
         inner.jitter_mode = retry_config.jitter_mode.into();
         self
     }
@@ -577,6 +579,9 @@ pub struct RetryConfig {
     pub max_retries: usize,
     /// Base delay for exponential backoff. 0 means the S3 client's default (500 ms).
     pub backoff_scale_factor: Duration,
+    /// Largest delay before a retry, in whole seconds (rounded down). Less than a second means the
+    /// S3 client's default (20 s).
+    pub max_backoff: Duration,
     /// Jitter mode for the backoff
     pub jitter_mode: ExponentialBackoffJitterMode,
 }
