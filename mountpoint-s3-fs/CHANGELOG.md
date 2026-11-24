@@ -19,6 +19,9 @@
 * `ClientConfig::create_client` is replaced by `ClientConfig::create_clients`, which returns `S3Clients`: the CRT client, and an `SdkMetadataClient` for the superblock that signs with the same credentials and sends the same requester-pays and expected-bucket-owner settings.
 * `ClientConfig::create_clients` gives both clients the same number of attempts, `AWS_MAX_ATTEMPTS` or 10. `UNSTABLE_MOUNTPOINT_DISABLE_RETRY_QUOTA` turns off the retry quota of both.
 * Add `s3::sdk_metadata_client::SdkMetadataClient`, a `MetadataClient` that sends the superblock's requests with an S3 client from the AWS SDK for Rust, on a Tokio runtime given as a `tokio::runtime::Handle`. Dropping a request's future cancels the request.
+* `MetadataErrorSource` no longer requires `mountpoint-s3-client`'s `ProvideErrorMetadata`. Its `error_meta` method returns the new `ErrorMeta` of the failed request: the HTTP status, S3 error code and message, request id and extended request id. Errors that implement `ProvideErrorMetadata` implement `MetadataErrorSource` without request ids. `MetadataError` implements `MetadataErrorSource` in place of `ProvideErrorMetadata`. `InodeError::client_error` takes any `MetadataErrorSource`. `MetadataError::from_head_object` and the other `from_*` constructors take client errors that implement `ProvideErrorMetadata`.
+* The errors of `SdkMetadataClient` for S3 error responses report the request id and extended request id of the response.
+* `ErrorMetadata` and the event log's `Event` have fields for the request id (`s3_request_id`) and extended request id (`s3_extended_request_id`) of the failed S3 request. Only the errors of `SdkMetadataClient` set them.
 
 ## v0.12.0 (November 12, 2026)
 

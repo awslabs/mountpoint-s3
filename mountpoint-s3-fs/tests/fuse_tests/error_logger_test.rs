@@ -34,6 +34,8 @@ async fn test_manifest_error_logged() {
             s3_error_http_status: None,
             s3_error_code: None,
             s3_error_message: None,
+            s3_request_id: None,
+            s3_extended_request_id: None,
             version: VERSION.to_string(),
         },
     ];

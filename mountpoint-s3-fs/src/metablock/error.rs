@@ -1,9 +1,10 @@
 use anyhow::anyhow;
 use fuser::FileHandle;
-use mountpoint_s3_client::error_metadata::ProvideErrorMetadata;
+use mountpoint_s3_client::error_metadata::{ClientErrorMetadata, ProvideErrorMetadata};
 use std::ffi::OsString;
 use thiserror::Error;
 
+use crate::MetadataErrorSource;
 use crate::fs::error_metadata::{ErrorMetadata, MOUNTPOINT_ERROR_CLIENT, MOUNTPOINT_ERROR_FS_READ_ONLY};
 #[cfg(feature = "manifest")]
 use crate::manifest::ManifestError;
@@ -107,13 +108,20 @@ impl InodeError {
     /// and UploadPutError.
     pub fn client_error<E>(err: E, context: &'static str, bucket: &str, key: &str) -> Self
     where
-        E: ProvideErrorMetadata + std::error::Error + Send + Sync + 'static,
+        E: MetadataErrorSource,
     {
+        let meta = err.error_meta();
         let metadata = ErrorMetadata {
-            client_error_meta: err.meta(),
+            client_error_meta: ClientErrorMetadata {
+                http_code: meta.http_status,
+                error_code: meta.error_code,
+                error_message: meta.error_message,
+            },
             error_code: Some(MOUNTPOINT_ERROR_CLIENT.to_string()),
             s3_bucket_name: Some(bucket.to_string()),
             s3_object_key: Some(key.to_string()),
+            s3_request_id: meta.request_id,
+            s3_extended_request_id: meta.extended_request_id,
         };
         let metadata = Box::new(metadata);
         InodeError::ClientError {
@@ -131,6 +139,7 @@ impl InodeError {
             error_code: Some(MOUNTPOINT_ERROR_CLIENT.to_string()),
             s3_bucket_name: Some(key.bucket_name().to_string()),
             s3_object_key: Some(key.full_key().to_string()),
+            ..Default::default()
         };
         let metadata = Box::new(metadata);
         InodeError::ClientError {

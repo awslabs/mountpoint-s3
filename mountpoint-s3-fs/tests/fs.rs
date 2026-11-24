@@ -1652,6 +1652,14 @@ async fn test_lookup_forbidden() {
         .await
         .expect_err("lookup must fail");
     let metadata = err.meta();
+    // S3 identifies each response with a request id and an extended request id.
+    let request_id = metadata.s3_request_id.clone();
+    let extended_request_id = metadata.s3_extended_request_id.clone();
+    assert!(request_id.as_ref().is_some_and(|id| !id.is_empty()), "{metadata:?}");
+    assert!(
+        extended_request_id.as_ref().is_some_and(|id| !id.is_empty()),
+        "{metadata:?}"
+    );
     assert_eq!(
         *metadata,
         ErrorMetadata {
@@ -1662,7 +1670,9 @@ async fn test_lookup_forbidden() {
             },
             error_code: Some(MOUNTPOINT_ERROR_CLIENT.to_string()),
             s3_bucket_name: Some(bucket.to_string()),
-            s3_object_key: Some(key.to_string())
+            s3_object_key: Some(key.to_string()),
+            s3_request_id: request_id,
+            s3_extended_request_id: extended_request_id,
         }
     );
 }

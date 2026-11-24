@@ -12,6 +12,12 @@ pub struct ErrorMetadata {
     pub s3_bucket_name: Option<String>,
     /// Key with which the fuse operation was associated
     pub s3_object_key: Option<String>,
+    /// Request id (`x-amz-request-id`) of the S3 request which failed. Only the errors of
+    /// `SdkMetadataClient` report it.
+    pub s3_request_id: Option<String>,
+    /// Extended request id (`x-amz-id-2`) of the S3 request which failed. Only the errors of
+    /// `SdkMetadataClient` report it.
+    pub s3_extended_request_id: Option<String>,
 }
 
 /// A code identifying the error reported to the event log. As of today, users who deploy Mountpoint as an infrastructural component

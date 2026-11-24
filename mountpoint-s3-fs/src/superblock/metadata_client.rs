@@ -17,7 +17,7 @@ use mountpoint_s3_client::ObjectClient;
 use mountpoint_s3_client::error::{
     DeleteObjectError, HeadObjectError, ListObjectsError, ObjectClientError, RenameObjectError,
 };
-use mountpoint_s3_client::error_metadata::{ClientErrorMetadata, ProvideErrorMetadata};
+use mountpoint_s3_client::error_metadata::ProvideErrorMetadata;
 use mountpoint_s3_client::types::{
     HeadObjectParams, HeadObjectResult, ListObjectsResult, RenameObjectParams, RestoreStatus,
 };
@@ -87,9 +87,9 @@ pub struct ListPage {
 /// Error from a [MetadataClient] operation.
 ///
 /// The [kind](Self::kind) classifies the failures the superblock handles specifically. The source
-/// is the underlying client error: it keeps providing its [ClientErrorMetadata] (S3 error code and
-/// message, request id) through [ProvideErrorMetadata], and this error is transparent for display
-/// and [source](std::error::Error::source), so logs and error metadata are unchanged.
+/// is the underlying client error, which provides the [ErrorMeta] of the failed request. This error
+/// is transparent: it displays as its source, with the source's own
+/// [source](std::error::Error::source).
 pub struct MetadataError {
     kind: MetadataErrorKind,
     source: Box<dyn MetadataErrorSource>,
@@ -112,10 +112,44 @@ pub enum MetadataErrorKind {
     Other,
 }
 
-/// A client error that can be the source of a [MetadataError].
-pub trait MetadataErrorSource: std::error::Error + ProvideErrorMetadata + Send + Sync + 'static {}
+/// What the S3 error response of a failed request reports, for logs. Each field is `None` if the
+/// client doesn't report it, for example because no response was received.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ErrorMeta {
+    /// The HTTP status, e.g. 403.
+    pub http_status: Option<i32>,
+    /// The S3 error code, e.g. `AccessDenied`.
+    pub error_code: Option<String>,
+    /// The S3 error message, e.g. `Access Denied`.
+    pub error_message: Option<String>,
+    /// The request id (`x-amz-request-id`).
+    pub request_id: Option<String>,
+    /// The extended request id (`x-amz-id-2`).
+    pub extended_request_id: Option<String>,
+}
 
-impl<T: std::error::Error + ProvideErrorMetadata + Send + Sync + 'static> MetadataErrorSource for T {}
+/// A client error that can be the source of a [MetadataError]. Errors that implement
+/// `mountpoint-s3-client`'s [ProvideErrorMetadata] implement it through a blanket implementation.
+pub trait MetadataErrorSource: std::error::Error + Send + Sync + 'static {
+    /// The error metadata of the failed request.
+    fn error_meta(&self) -> ErrorMeta;
+}
+
+/// The errors of `mountpoint-s3-client`'s clients report the HTTP status, error code and message of
+/// their [ClientErrorMetadata](mountpoint_s3_client::error_metadata::ClientErrorMetadata), which
+/// has no request ids.
+impl<T: std::error::Error + ProvideErrorMetadata + Send + Sync + 'static> MetadataErrorSource for T {
+    fn error_meta(&self) -> ErrorMeta {
+        let meta = self.meta();
+        ErrorMeta {
+            http_status: meta.http_code,
+            error_code: meta.error_code,
+            error_message: meta.error_message,
+            request_id: None,
+            extended_request_id: None,
+        }
+    }
+}
 
 impl MetadataError {
     /// A new error of the given kind, caused by `source`.
@@ -132,7 +166,10 @@ impl MetadataError {
     }
 
     /// Classify a HeadObject error from an [ObjectClient].
-    pub fn from_head_object<E: MetadataErrorSource>(error: ObjectClientError<HeadObjectError, E>) -> Self {
+    pub fn from_head_object<E>(error: ObjectClientError<HeadObjectError, E>) -> Self
+    where
+        E: std::error::Error + ProvideErrorMetadata + Send + Sync + 'static,
+    {
         let kind = match &error {
             ObjectClientError::ServiceError(HeadObjectError::NotFound) => MetadataErrorKind::NotFound,
             _ => MetadataErrorKind::Other,
@@ -141,17 +178,26 @@ impl MetadataError {
     }
 
     /// Classify a ListObjectsV2 error from an [ObjectClient].
-    pub fn from_list_objects<E: MetadataErrorSource>(error: ObjectClientError<ListObjectsError, E>) -> Self {
+    pub fn from_list_objects<E>(error: ObjectClientError<ListObjectsError, E>) -> Self
+    where
+        E: std::error::Error + ProvideErrorMetadata + Send + Sync + 'static,
+    {
         Self::new(MetadataErrorKind::Other, error)
     }
 
     /// Classify a DeleteObject error from an [ObjectClient].
-    pub fn from_delete_object<E: MetadataErrorSource>(error: ObjectClientError<DeleteObjectError, E>) -> Self {
+    pub fn from_delete_object<E>(error: ObjectClientError<DeleteObjectError, E>) -> Self
+    where
+        E: std::error::Error + ProvideErrorMetadata + Send + Sync + 'static,
+    {
         Self::new(MetadataErrorKind::Other, error)
     }
 
     /// Classify a RenameObject error from an [ObjectClient].
-    pub fn from_rename_object<E: MetadataErrorSource>(error: ObjectClientError<RenameObjectError, E>) -> Self {
+    pub fn from_rename_object<E>(error: ObjectClientError<RenameObjectError, E>) -> Self
+    where
+        E: std::error::Error + ProvideErrorMetadata + Send + Sync + 'static,
+    {
         let kind = match &error {
             ObjectClientError::ServiceError(RenameObjectError::KeyNotFound) => MetadataErrorKind::NotFound,
             ObjectClientError::ServiceError(RenameObjectError::PreConditionFailed(_)) => {
@@ -188,9 +234,9 @@ impl std::error::Error for MetadataError {
     }
 }
 
-impl ProvideErrorMetadata for MetadataError {
-    fn meta(&self) -> ClientErrorMetadata {
-        self.source.meta()
+impl MetadataErrorSource for MetadataError {
+    fn error_meta(&self) -> ErrorMeta {
+        self.source.error_meta()
     }
 }
 
@@ -390,8 +436,16 @@ mod tests {
         let error = MetadataError::from_head_object(client_error);
 
         assert_eq!(error.kind(), &MetadataErrorKind::Other);
-        assert_eq!(error.meta().error_code.as_deref(), Some("AccessDenied"));
-        assert_eq!(error.meta().http_code, Some(403));
+        assert_eq!(
+            error.error_meta(),
+            ErrorMeta {
+                http_status: Some(403),
+                error_code: Some("AccessDenied".to_string()),
+                error_message: Some("Access Denied".to_string()),
+                request_id: None,
+                extended_request_id: None,
+            }
+        );
         assert_eq!(error.to_string(), expected_display);
         // Transparent: the chain continues with the source's own source.
         assert_eq!(error.source().unwrap().to_string(), "client failed");

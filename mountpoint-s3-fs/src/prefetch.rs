@@ -104,6 +104,7 @@ impl<E: ProvideErrorMetadata + std::error::Error + Send + Sync + 'static> Prefet
             error_code: Some(MOUNTPOINT_ERROR_CLIENT.to_string()),
             s3_bucket_name: Some(bucket.to_string()),
             s3_object_key: Some(key.to_string()),
+            ..Default::default()
         };
         let metadata = Box::new(metadata);
         Self::GetRequestFailed { source: err, metadata }

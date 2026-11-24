@@ -19,6 +19,10 @@ use test_case::test_case;
 
 mod common;
 
+/// The request ids of the error responses.
+const REQUEST_ID: &str = "765b43b1b388405cb10ac1c510e7b6cd";
+const EXTENDED_REQUEST_ID: &str = "00000000000000000000000000000000000/000000000000000000==";
+
 /// The expected bucket owner of the file systems' requests.
 const BUCKET_OWNER: &str = "111122223333";
 
@@ -114,7 +118,7 @@ async fn test_lookup_throttled_mock(head_object_throttled: bool, list_object_thr
     </Error>
     "#
     .to_string();
-    let head_object_503_headers = vec![];
+    let head_object_503_headers = vec![("x-amz-request-id", REQUEST_ID), ("x-amz-id-2", EXTENDED_REQUEST_ID)];
     let head_object_ok_headers = vec![
         ("ETag", "71a5b8dcb22444f1b2b899dedc1e4122"),
         ("Date", "Thu, 12 Jan 2023 00:04:21 GMT"),
@@ -143,7 +147,11 @@ async fn test_lookup_throttled_mock(head_object_throttled: bool, list_object_thr
         .and(path(format!("/{bucket}/")))
         .and(query_param("list-type", "2"))
         .and(query_param("prefix", format!("{key}/")))
-        .respond_with(ResponseTemplate::new(list_http_code).set_body_string(list_response))
+        .respond_with(
+            ResponseTemplate::new(list_http_code)
+                .append_headers([("x-amz-request-id", REQUEST_ID), ("x-amz-id-2", EXTENDED_REQUEST_ID)])
+                .set_body_string(list_response),
+        )
         .mount(&server)
         .await;
 
@@ -176,7 +184,9 @@ async fn test_lookup_throttled_mock(head_object_throttled: bool, list_object_thr
             },
             error_code: Some(MOUNTPOINT_ERROR_CLIENT.to_string()),
             s3_bucket_name: Some(bucket.to_string()),
-            s3_object_key: Some(key.to_string())
+            s3_object_key: Some(key.to_string()),
+            s3_request_id: Some(REQUEST_ID.to_string()),
+            s3_extended_request_id: Some(EXTENDED_REQUEST_ID.to_string()),
         }
     );
 }
@@ -195,7 +205,11 @@ async fn test_lookup_unhandled_error_mock() {
         .await;
     Mock::given(method("HEAD"))
         .and(path(format!("/{bucket}/{key}")))
-        .respond_with(ResponseTemplate::new(409)) // let's say S3 adds 409 response code for HeadObject in future
+        // let's say S3 adds 409 response code for HeadObject in future
+        .respond_with(
+            ResponseTemplate::new(409)
+                .append_headers([("x-amz-request-id", REQUEST_ID), ("x-amz-id-2", EXTENDED_REQUEST_ID)]),
+        )
         .mount(&server)
         .await;
     // perform a lookup
@@ -214,9 +228,16 @@ async fn test_lookup_unhandled_error_mock() {
             },
             error_code: Some(MOUNTPOINT_ERROR_CLIENT.to_string()),
             s3_bucket_name: Some(bucket.to_string()),
-            s3_object_key: Some(key.to_string())
+            s3_object_key: Some(key.to_string()),
+            s3_request_id: Some(REQUEST_ID.to_string()),
+            s3_extended_request_id: Some(EXTENDED_REQUEST_ID.to_string()),
         }
     );
+    // Mountpoint logs the error's message for the failed file system operation. Only the SDK's
+    // formatting of its error puts the request ids there, which the log relies on.
+    let message = format!("{err:#}");
+    assert!(message.contains(REQUEST_ID), "{message}");
+    assert!(message.contains(EXTENDED_REQUEST_ID), "{message}");
 }
 
 #[tokio::test]
@@ -283,7 +304,8 @@ async fn test_read_unhandled_error_mock() {
             },
             error_code: Some(MOUNTPOINT_ERROR_CLIENT.to_string()),
             s3_bucket_name: Some(bucket.to_string()),
-            s3_object_key: Some(key.to_string())
+            s3_object_key: Some(key.to_string()),
+            ..Default::default()
         }
     );
 }
