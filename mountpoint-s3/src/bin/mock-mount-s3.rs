@@ -18,10 +18,10 @@ use mountpoint_s3::{CliArgs, MountClients};
 use mountpoint_s3_client::mock_client::throughput_client::ThroughputMockClient;
 use mountpoint_s3_client::mock_client::{MockClient, MockObject};
 use mountpoint_s3_client::types::ETag;
-use mountpoint_s3_fs::Runtime;
 use mountpoint_s3_fs::memory::PagedPool;
 use mountpoint_s3_fs::s3::config::{ClientConfig, TargetThroughputSetting};
 use mountpoint_s3_fs::s3::{S3Path, S3Personality};
+use mountpoint_s3_fs::{InMemoryMetadata, Runtime};
 use tikv_jemallocator::Jemalloc;
 use tokio::runtime::Handle;
 
@@ -43,7 +43,7 @@ pub fn create_mock_client(
     s3_path: &S3Path,
     personality: Option<S3Personality>,
     _tokio_handle: Handle,
-) -> anyhow::Result<MountClients<Arc<ThroughputMockClient>, Arc<ThroughputMockClient>>> {
+) -> anyhow::Result<MountClients<Arc<ThroughputMockClient>, InMemoryMetadata>> {
     // An extra little safety thing to make sure we can distinguish the real mount-s3 binary and
     // this one. Buckets starting with "sthree-" are always invalid against real S3:
     // https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucketnamingrules.html
@@ -113,12 +113,12 @@ pub fn create_mock_client(
         MockObject::from_bytes(b"hello world", ETag::for_tests()),
     );
 
-    // The superblock's metadata requests go to the same mock client, through its `MetadataClient`
-    // implementation.
-    let client = Arc::new(client);
+    // The superblock sends its metadata requests to the bucket the mock client serves, to see the
+    // objects that the mock client reads and writes.
+    let metadata_client = InMemoryMetadata::new(client.mock_bucket().clone());
     Ok(MountClients {
-        client: client.clone(),
-        metadata_client: client,
+        client: Arc::new(client),
+        metadata_client,
         runtime,
         s3_personality,
     })

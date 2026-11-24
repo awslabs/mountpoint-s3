@@ -4,17 +4,19 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use clap::{Parser, value_parser};
-use mountpoint_s3_client::S3CrtClient;
-use mountpoint_s3_client::config::{EndpointConfig, RustLogAdapter, S3ClientConfig};
+use mountpoint_s3_client::config::{AddressingStyle, RustLogAdapter};
+use mountpoint_s3_client::user_agent::UserAgent;
 use mountpoint_s3_fs::fuse::S3FuseFilesystem;
 use mountpoint_s3_fs::fuse::config::{FuseOptions, FuseSessionConfig, MountPoint};
 use mountpoint_s3_fs::fuse::session::FuseSession;
 use mountpoint_s3_fs::memory::{CandidateSize, PagedPool};
 use mountpoint_s3_fs::prefetch::Prefetcher;
+use mountpoint_s3_fs::s3::config::{ClientConfig, PartConfig, Region, S3Clients, TargetThroughputSetting};
 use mountpoint_s3_fs::s3::{Bucket, S3Path};
 use mountpoint_s3_fs::{Runtime, S3Filesystem, S3FilesystemConfig, Superblock, SuperblockConfig};
 use tempfile::tempdir;
 use tikv_jemallocator::Jemalloc;
+use tokio::runtime::Handle;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::Subscriber;
 use tracing_subscriber::util::SubscriberInitExt;
@@ -83,9 +85,21 @@ fn main() -> io::Result<()> {
     let file_path = args.file_path;
     let direct = args.direct;
 
+    // The clients' Tokio runtime, leaked so that it runs until the process exits: dropping it would
+    // wait for any blocking task still running.
+    let tokio_runtime = tokio::runtime::Runtime::new().expect("Failed to build the Tokio runtime");
+    let tokio_handle = tokio_runtime.handle().clone();
+    std::mem::forget(tokio_runtime);
+
     let temp_dir = tempdir().expect("Should be able to create temp directory");
     let mountpoint = temp_dir.path();
-    let session = mount_file_system(mountpoint, &args.bucket, &args.region, args.maximum_throughput_gbps);
+    let session = mount_file_system(
+        mountpoint,
+        &args.bucket,
+        &args.region,
+        args.maximum_throughput_gbps,
+        tokio_handle,
+    );
 
     #[cfg(not(target_os = "linux"))]
     if direct {
@@ -149,22 +163,40 @@ fn mount_file_system(
     bucket_name: &str,
     region: &str,
     throughput_target_gbps: Option<f64>,
+    tokio_handle: Handle,
 ) -> FuseSession {
     let part_size = 8 * 1024 * 1024;
     let pool = PagedPool::config()
         .with_candidate_sizes([CandidateSize::new(part_size)])
         .with_minimum_memory_limit()
         .build();
-    let mut config = S3ClientConfig::new().endpoint_config(EndpointConfig::new(region));
-    config = config
-        .read_backpressure(true)
-        .read_part_size(part_size)
-        .initial_read_window(part_size)
-        .memory_pool(pool.clone());
-    if let Some(throughput_target_gbps) = throughput_target_gbps {
-        config = config.throughput_target_gbps(throughput_target_gbps);
-    }
-    let client = S3CrtClient::new(config).expect("Failed to create S3 client");
+    let throughput_target = match throughput_target_gbps {
+        Some(gbps) => TargetThroughputSetting::User { gbps },
+        None => TargetThroughputSetting::Default,
+    };
+    let client_config = ClientConfig {
+        region: Region::new_user_specified(region.to_owned()),
+        endpoint_url: None,
+        addressing_style: AddressingStyle::Automatic,
+        dual_stack: false,
+        transfer_acceleration: false,
+        auth_config: Default::default(),
+        requester_pays: false,
+        expected_bucket_owner: None,
+        throughput_target,
+        bind: None,
+        part_config: PartConfig::with_part_size(part_size),
+        user_agent: UserAgent::new(None),
+        tls_config: None,
+    };
+    // The CRT client reads the objects. The metadata client sends the superblock's requests to the
+    // same endpoint, with the same credentials.
+    let S3Clients {
+        client,
+        metadata_client,
+    } = tokio_handle
+        .block_on(client_config.create_clients(pool.clone(), None, tokio_handle.clone()))
+        .expect("Failed to create S3 clients");
     let runtime = Runtime::new(client.event_loop_group());
 
     let filesystem_config = S3FilesystemConfig {
@@ -183,7 +215,7 @@ fn mount_file_system(
     );
     let prefetcher_builder = Prefetcher::default_builder(client.clone());
     let superblock = Superblock::new(
-        client.clone(),
+        metadata_client,
         s3_path,
         SuperblockConfig {
             cache_config: filesystem_config.cache_config.clone(),

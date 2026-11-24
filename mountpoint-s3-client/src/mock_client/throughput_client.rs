@@ -1,4 +1,5 @@
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -10,7 +11,7 @@ use pin_project::pin_project;
 
 use crate::mock_client::leaky_bucket::LeakyBucket;
 use crate::mock_client::{
-    MockClient, MockClientConfig, MockClientError, MockGetObjectResponse, MockObject, MockPutObjectRequest,
+    MockBucket, MockClient, MockClientConfig, MockClientError, MockGetObjectResponse, MockObject, MockPutObjectRequest,
 };
 use crate::object_client::{
     Checksum, CopyObjectError, CopyObjectParams, CopyObjectResult, DeleteObjectError, DeleteObjectResult, GetBodyPart,
@@ -66,6 +67,11 @@ impl ThroughputMockClient {
             inner: MockClient::new(config),
             rate_limiter: None,
         }
+    }
+
+    /// The bucket this client serves, to share its state with other in-memory views.
+    pub fn mock_bucket(&self) -> &Arc<MockBucket> {
+        self.inner.mock_bucket()
     }
 
     /// Add an object to this mock client's bucket

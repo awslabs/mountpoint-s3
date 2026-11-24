@@ -8,6 +8,8 @@
 * `AWS_EC2_METADATA_DISABLED` disables instance metadata for `InstanceInfo` only when it is `true`, as in the AWS SDKs. Other values, such as `1`, no longer disable it.
 * `S3RequestError::NoSigningCredentials` is also the error when a delegate credentials provider fails a query that the client makes itself, as for S3 Express One Zone sessions. Its message no longer says to see the CRT debug logs.
 
+* Add `ThroughputMockClient::mock_bucket`, the bucket the client serves, to share its state with other in-memory views.
+
 ## v0.23.0 (November 12, 2026)
 
 * `ImdsCrtClient` now runs on a single event loop thread instead of the CRT default of one thread for every two logical CPUs. `ImdsCrtClient::new` now returns an error instead of panicking if it fails to set up its event loop, host resolver, or client bootstrap. ([#2034](https://github.com/awslabs/mountpoint-s3/pull/2034))
