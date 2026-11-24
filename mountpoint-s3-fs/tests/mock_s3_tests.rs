@@ -7,17 +7,20 @@ use mountpoint_s3_client::config::{
 };
 use mountpoint_s3_client::error_metadata::ClientErrorMetadata;
 use mountpoint_s3_fs::fs::error_metadata::{ErrorMetadata, MOUNTPOINT_ERROR_CLIENT};
-use mountpoint_s3_fs::fs::{INodeNo, OpenFlags, ToErrno};
+use mountpoint_s3_fs::fs::{INodeNo, OpenFlags, RenameFlags, ToErrno};
 use mountpoint_s3_fs::s3::sdk_client::{SdkClientAuth, SdkClientConfig, build_sdk_client};
 use mountpoint_s3_fs::s3::sdk_metadata_client::SdkMetadataClient;
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use mountpoint_s3_fs::S3Filesystem;
 use mountpoint_s3_fs::memory::{CandidateSize, PagedPool};
+use mountpoint_s3_fs::{S3Filesystem, S3FilesystemConfig};
 use test_case::test_case;
 
 mod common;
+
+/// The expected bucket owner of the file systems' requests.
+const BUCKET_OWNER: &str = "111122223333";
 
 #[test_case(true, false; "directory after empty pages")]
 #[test_case(true, true; "directory shadows file after empty pages")]
@@ -27,7 +30,7 @@ mod common;
 async fn test_lookup_empty_list_pages(directory_exists: bool, file_exists: bool) {
     let bucket = "bucket";
     let key = "directory";
-    let (fs, server) = create_fs_with_mock_s3(bucket).await;
+    let (fs, server) = create_fs_with_mock_s3(bucket, Default::default()).await;
 
     Mock::given(method("HEAD"))
         .and(path(format!("/{bucket}/{key}")))
@@ -122,7 +125,7 @@ async fn test_lookup_throttled_mock(head_object_throttled: bool, list_object_thr
         ("Content-Length", "1024"),
     ];
 
-    let (fs, server) = create_fs_with_mock_s3(bucket).await;
+    let (fs, server) = create_fs_with_mock_s3(bucket, Default::default()).await;
 
     // lookup will issue 2 S3 calls, let's mock them
     // those are the *assumed* S3 responses, based on: https://docs.aws.amazon.com/AmazonS3/latest/API/ErrorResponses.html
@@ -182,7 +185,7 @@ async fn test_lookup_throttled_mock(head_object_throttled: bool, list_object_thr
 async fn test_lookup_unhandled_error_mock() {
     let bucket = "bucket";
     let key = "unhandled";
-    let (fs, server) = create_fs_with_mock_s3(bucket).await;
+    let (fs, server) = create_fs_with_mock_s3(bucket, Default::default()).await;
     Mock::given(method("GET"))
         .and(path(format!("/{bucket}/")))
         .and(query_param("list-type", "2"))
@@ -231,7 +234,7 @@ async fn test_read_unhandled_error_mock() {
     ];
     let get_object_error_resp = r#"<?xml version="1.0" encoding="UTF-8"?><Error><Code>NotARealError</Code><Message>This error is made up.</Message><RequestId>CM0R497NB0WAQ977</RequestId><HostId>w1TqUKGaIuNAIgzqm/L2azuzgEBINxTngWPbV1iH2IvpLsVCCTKHJTh4HsGp4JnggHqVkA+KN1MGqHDw1+WEuA==</HostId></Error>"#;
 
-    let (fs, server) = create_fs_with_mock_s3(bucket).await;
+    let (fs, server) = create_fs_with_mock_s3(bucket, Default::default()).await;
 
     // set up a mock for a successful lookup but a failed read
     Mock::given(method("GET"))
@@ -285,7 +288,98 @@ async fn test_read_unhandled_error_mock() {
     );
 }
 
-async fn create_fs_with_mock_s3(bucket: &str) -> (S3Filesystem<S3CrtClient>, MockServer) {
+/// The metadata requests of a file system carry its requester-pays and expected-bucket-owner
+/// settings. RenameObject has no requester-pays setting, which directory buckets don't support.
+#[tokio::test]
+async fn test_metadata_request_headers() {
+    let bucket = "bucket";
+    let config = S3FilesystemConfig {
+        allow_delete: true,
+        ..Default::default()
+    };
+    let (fs, server) = create_fs_with_mock_s3(bucket, config).await;
+    // Every key but the rename's destination exists.
+    Mock::given(method("HEAD"))
+        .and(path(format!("/{bucket}/renamed")))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    Mock::given(method("HEAD"))
+        .respond_with(ResponseTemplate::new(200).append_headers([
+            ("ETag", "71a5b8dcb22444f1b2b899dedc1e4122"),
+            ("Last-Modified", "Tue, 10 Jan 2023 23:39:32 GMT"),
+            ("Content-Length", "1024"),
+        ]))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/{bucket}/")))
+        .and(query_param("list-type", "2"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(list_empty_response(bucket, "")))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(query_param("renameObject", ""))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+
+    fs.lookup(INodeNo::ROOT, "file".as_ref())
+        .await
+        .expect("lookup should succeed");
+    fs.rename(
+        INodeNo::ROOT,
+        "file".as_ref(),
+        INodeNo::ROOT,
+        "renamed".as_ref(),
+        RenameFlags::empty(),
+    )
+    .await
+    .expect("rename should succeed");
+    fs.lookup(INodeNo::ROOT, "other".as_ref())
+        .await
+        .expect("lookup should succeed");
+    fs.unlink(INodeNo::ROOT, "other".as_ref())
+        .await
+        .expect("unlink should succeed");
+
+    let requests = server.received_requests().await.expect("the server records requests");
+    let mut operations = Vec::new();
+    for request in &requests {
+        let header = |name| request.headers.get(name).map(|value| value.to_str().unwrap());
+        let is_rename = request.url.query_pairs().any(|(name, _)| name == "renameObject");
+        let operation = match request.method.as_str() {
+            "PUT" if is_rename => "RenameObject",
+            "HEAD" => "HeadObject",
+            "GET" => "ListObjectsV2",
+            "DELETE" => "DeleteObject",
+            method => panic!("unexpected request: {method} {}", request.url),
+        };
+        operations.push(operation);
+        assert_eq!(header("x-amz-expected-bucket-owner"), Some(BUCKET_OWNER), "{operation}");
+        if is_rename {
+            assert_eq!(header("x-amz-request-payer"), None, "{operation}");
+        } else {
+            assert_eq!(header("x-amz-request-payer"), Some("requester"), "{operation}");
+        }
+    }
+    operations.sort();
+    operations.dedup();
+    assert_eq!(
+        operations,
+        ["DeleteObject", "HeadObject", "ListObjectsV2", "RenameObject"]
+    );
+}
+
+/// Create a file system with `config` on a bucket of a wiremock server. Its clients send
+/// requester-pays and expected-bucket-owner settings with every request, as `mount-s3` does with
+/// `--requester-pays` and `--expected-bucket-owner`. Its metadata requests go through an
+/// `SdkMetadataClient`.
+async fn create_fs_with_mock_s3(bucket: &str, config: S3FilesystemConfig) -> (S3Filesystem<S3CrtClient>, MockServer) {
     let server = MockServer::start().await;
     let endpoint = server.uri();
     let endpoint = Uri::new_from_str(&Allocator::default(), endpoint).expect("must be a valid uri");
@@ -302,23 +396,20 @@ async fn create_fs_with_mock_s3(bucket: &str) -> (S3Filesystem<S3CrtClient>, Moc
         .auth_config(S3ClientAuthConfig::NoSigning)
         .memory_pool(pool.clone())
         .read_backpressure(true)
-        .max_attempts(NonZeroUsize::new(3).unwrap()); // retry S3 request 3 times (which equals the existing default)
+        .max_attempts(NonZeroUsize::new(3).unwrap()) // retry S3 request 3 times (which equals the existing default)
+        .request_payer("requester")
+        .bucket_owner(BUCKET_OWNER);
     let client = S3CrtClient::new(client_config).expect("must be able to create a CRT client");
     let metadata_config =
         SdkClientConfig::new(endpoint_config, SdkClientAuth::NoSigning).max_attempts(NonZeroUsize::new(3).unwrap());
     let metadata_client = SdkMetadataClient::new(
         build_sdk_client(&metadata_config).expect("must be able to create an SDK client"),
         tokio::runtime::Handle::current(),
-    );
+    )
+    .request_payer("requester")
+    .bucket_owner(BUCKET_OWNER);
     (
-        make_test_filesystem_with_metadata(
-            client,
-            metadata_client,
-            pool,
-            bucket,
-            &Default::default(),
-            Default::default(),
-        ),
+        make_test_filesystem_with_metadata(client, metadata_client, pool, bucket, &Default::default(), config),
         server,
     )
 }
