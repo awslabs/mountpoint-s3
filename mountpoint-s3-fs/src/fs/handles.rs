@@ -6,11 +6,11 @@ use tracing::{debug, error};
 
 use crate::fs::InodeError;
 use crate::memory::WriteHandleSlot;
-use crate::metablock::{Lookup, Metablock, PendingUploadHook, ReadWriteMode, S3Location};
+use crate::metablock::{Lookup, Metablock, NewHandle, PendingUploadHook, ReadWriteMode, S3Location};
 use crate::object::ObjectId;
 use crate::prefetch::PrefetchGetObject;
 use crate::sync::{Arc, AsyncMutex};
-use crate::upload::{AppendUploadRequest, UploadRequest};
+use crate::upload::{AppendUploadRequest, UploadError, UploadRequest};
 
 use super::{Errno, Error, INodeNo, OpenFlags, S3Filesystem, ToErrno};
 
@@ -30,6 +30,27 @@ impl<Client> FileHandle<Client>
 where
     Client: ObjectClient + Clone + Send + Sync + 'static,
 {
+    /// The file handle for `new_handle`, which the metablock opened for process `pid`.
+    pub async fn new(
+        new_handle: NewHandle,
+        flags: OpenFlags,
+        pid: u32,
+        fs: &S3Filesystem<Client>,
+    ) -> Result<Self, Error> {
+        let NewHandle {
+            lookup,
+            mode,
+            write_slot,
+        } = new_handle;
+        let state = FileHandleState::new(mode, &lookup, write_slot, flags, fs).await?;
+        Ok(Self {
+            ino: lookup.ino(),
+            location: lookup.try_into_s3_location()?,
+            open_pid: pid,
+            state: AsyncMutex::new(state),
+        })
+    }
+
     pub fn file_name(&self) -> &str {
         self.location.name()
     }
@@ -222,9 +243,14 @@ where
                 written_bytes,
             } => {
                 let current_offset = request.current_offset();
-                let etag = Self::commit_append(request, &handle.location)
-                    .await
-                    .inspect_err(|e| *self = UploadState::Failed(e.to_errno()))?;
+                let etag = match Self::commit_append(request, &handle.location).await {
+                    Ok(etag) => etag,
+                    Err(e) => {
+                        *self = UploadState::Failed(e.to_errno());
+                        Self::finish_on_error(fs.metablock.clone(), handle.ino, &handle.location, fh).await;
+                        return Err(e.into());
+                    }
+                };
 
                 // Restart append request.
                 let initial_etag = etag.or(initial_etag);
@@ -320,6 +346,8 @@ where
     /// When successful, returns a [`Lookup`] where the upload was still in-progress and thus
     /// completed by this method call.
     ///
+    /// Returns an error if the upload fails now or failed in an earlier attempt.
+    ///
     /// This is only called by the PendingUploadHook
     pub async fn complete_pending_upload(
         &mut self,
@@ -330,26 +358,29 @@ where
     ) -> Result<Option<Lookup>, InodeError> {
         // We do two rounds of `match` here because we want to retain the UploadState in case it is
         // already terminal.
-        // State can only be "Failed" if there has been a previous upload attempt, in which case the
-        // data has been lost already, but the PendingUploadHook will have invalidated the cache
-        // for future requests to force revalidation of inode metadata.
         match self {
-            // TODO: good to have - relay the error from the previous attempt here
-            UploadState::Completed | UploadState::Failed(_) => return Ok(None),
+            UploadState::Completed => return Ok(None),
+            // A previous upload attempt failed and returned the file to its remote state.
+            UploadState::Failed(_) => {
+                return Err(InodeError::upload_error(
+                    UploadError::<Client::ClientError>::UploadAlreadyTerminated,
+                    key.clone(),
+                ));
+            }
             _ => {}
         }
 
-        match std::mem::replace(self, UploadState::Completed) {
+        let result = match std::mem::replace(self, UploadState::Completed) {
             UploadState::AppendInProgress {
                 request, initial_etag, ..
-            } => Ok(Some(
-                Self::complete_append(metablock, ino, key, request, initial_etag, fh).await?,
-            )),
-            UploadState::MPUInProgress { request, .. } => {
-                Ok(Some(Self::complete_upload(metablock, ino, key, request, fh).await?))
-            }
+            } => Self::complete_append(metablock, ino, key, request, initial_etag, fh).await,
+            UploadState::MPUInProgress { request, .. } => Self::complete_upload(metablock, ino, key, request, fh).await,
             UploadState::Failed(_) | UploadState::Completed => unreachable!("checked above"),
-        }
+        };
+        // Keep the failure for the opener, whose close or fsync must report it.
+        result
+            .map(Some)
+            .inspect_err(|e| *self = UploadState::Failed(e.to_errno()))
     }
 
     async fn complete_upload(

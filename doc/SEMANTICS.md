@@ -237,6 +237,7 @@ However, if the file is empty, or if `close` is invoked by a different process t
 This is done to support common usage patterns that hold multiple references to an open file and keep writing to one after closing another.
 
 In cases where `close` deferred the upload, a subsequent new call to `open` (for reading or writing) on the same file will ensure that the upload to S3 is completed before proceeding.
+If that upload fails, the `open` sees the file as it was last uploaded. A new file that was never uploaded no longer exists. A `close` or `fsync` on the remaining references to the original writer reports the error.
 Duplicate references to the original writer will be invalidated by a new `open`, and any subsequent writes to them will start to fail (with the `EBADF: file handle has been invalidated by a newer handle opened` error).
 
 However, a `write` to a duplicate reference after the original `close`, but __before__ a new `open`, will succeed, marking the writer as still active. `open` requests for a reader/writer will return an `EPERM` error, since the file is already being written to.

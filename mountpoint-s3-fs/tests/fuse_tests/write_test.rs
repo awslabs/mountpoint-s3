@@ -1932,6 +1932,48 @@ async fn append_fails_on_object_replaced_mock(initial_content: &[u8]) {
     append_fails_on_object_replaced(fuse::mock_server_session::new, initial_content).await;
 }
 
+/// A file deleted from the bucket while the kernel still has an entry for it can be created again.
+async fn create_after_remote_delete_test(creator_fn: impl TestSessionCreator) {
+    const KEY: &str = "deleted.txt";
+
+    let config = TestSessionConfig {
+        filesystem_config: S3FilesystemConfig {
+            cache_config: CacheConfig {
+                // Keep the kernel's entry for the file valid after the object is deleted.
+                file_ttl: Duration::from_secs(60),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let test_session = creator_fn("create_after_remote_delete_test", config).await;
+
+    let path = test_session.mount_path().join(KEY);
+
+    test_session.client().put_object(KEY, b"original").await.unwrap();
+    metadata(&path).unwrap();
+    test_session.client().remove_object(KEY).await.unwrap();
+
+    const NEW_CONTENT: &[u8] = b"created again";
+    let mut f = File::create(&path).expect("creating the deleted file should succeed");
+    f.write_all(NEW_CONTENT).unwrap();
+    drop(f);
+
+    assert_eq!(read(&path).unwrap(), NEW_CONTENT);
+}
+
+#[cfg(feature = "s3_tests")]
+#[tokio::test]
+async fn create_after_remote_delete_s3() {
+    create_after_remote_delete_test(fuse::s3_session::new).await;
+}
+
+#[tokio::test]
+async fn create_after_remote_delete_mock() {
+    create_after_remote_delete_test(fuse::mock_server_session::new).await;
+}
+
 // The test matrix below names its test cases after these aliases of the session creators.
 use fuse::mock_server_session::new as MOCK;
 #[cfg(feature = "s3_tests")]
