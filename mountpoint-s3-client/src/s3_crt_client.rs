@@ -1383,11 +1383,8 @@ pub enum S3RequestError {
     #[error("Forbidden: {0}")]
     Forbidden(String, ClientErrorMetadata),
 
-    /// The request was attempted but could not be signed due to no available credentials.
-    ///
-    /// The CRT doesn't pass on why the credentials provider had none. The message therefore can't
-    /// say. The provider will have logged the reason already: Mountpoint's credentials cache logs it
-    /// as an error. The CRT's own providers log it in the CRT logs.
+    /// The request was attempted but could not be signed due to no available credentials. The
+    /// credentials provider logs why it had none.
     #[error("No signing credentials available")]
     NoSigningCredentials,
 
