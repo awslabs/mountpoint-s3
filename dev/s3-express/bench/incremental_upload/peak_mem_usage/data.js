@@ -1,57 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796046383217,
+  "lastUpdate": 1796053788785,
   "repoUrl": "https://github.com/awslabs/mountpoint-s3",
   "entries": {
     "Throughput Benchmark - Peak Memory Usage (S3 Express One Zone, Incremental Upload)": [
-      {
-        "commit": {
-          "author": {
-            "email": "prikaru@amazon.com",
-            "name": "Priyankakarumuru1",
-            "username": "Priyankakarumuru1"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": false,
-          "id": "fe23b080942dd6f505b05b45ffbfa85a96e330bf",
-          "message": "Replace the crc32c crate with the CRT's CRC32C combine function (#2019)\n\nMountpoint used the `crc32c` crate only to combine CRC32C checksums. It\nwas added in #367 because the CRT had no combine function at the time.\nThe CRT has since added one\n([aws-checksums#109](https://github.com/awslabs/aws-checksums/pull/109)),\nand #1744 brought that version into Mountpoint, so this change uses it\nand removes the crate.\n\n- `mountpoint-s3-crt`: add `checksums::crc32c::combine`, matching\n`crc64nvme::combine`.\n- `mountpoint-s3-fs`: remove `checksums::combine_checksums` and call\n`crc32c::combine` directly, as is already done for CRC64NVME.\n\nThe CRT function returns the same results as the crate and is faster:\nabout 70 ns per combine, against 4–100 µs for the crate.\n\n### Does this change impact existing behavior?\n\nNo user-facing changes. Removing `combine_checksums` from\n`mountpoint-s3-fs` is a breaking change for library users, who should\nuse `crc32c::combine` instead.\n\n### Does this change need a changelog entry? Does it require a version\nchange?\n\nChangelog entries added for `mountpoint-s3-crt`, `mountpoint-s3-client`\nand `mountpoint-s3-fs`. No version change needed, because all three\nalready have unreleased version bumps.\n\n---\n\nBy submitting this pull request, I confirm that my contribution is made\nunder the terms of the Apache 2.0 license and I agree to the terms of\nthe [Developer Certificate of Origin\n(DCO)](https://developercertificate.org/).\n\n---------\n\nSigned-off-by: Priyankakarumuru1 <prikaru@amazon.com>",
-          "timestamp": "2026-11-02T22:51:49Z",
-          "tree_id": "0d3641477f868971c5d6b5111dbc832eb7684cc4",
-          "url": "https://github.com/awslabs/mountpoint-s3/commit/fe23b080942dd6f505b05b45ffbfa85a96e330bf"
-        },
-        "date": 1793664793209,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "mix_1r4w",
-            "value": 10475.08984375,
-            "unit": "MiB"
-          },
-          {
-            "name": "mix_2r2w",
-            "value": 8462.79296875,
-            "unit": "MiB"
-          },
-          {
-            "name": "mix_4r1w",
-            "value": 10374.109375,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_write_direct",
-            "value": 2341.7734375,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_write",
-            "value": 2342.34765625,
-            "unit": "MiB"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -1469,6 +1420,55 @@ window.BENCHMARK_DATA = {
           {
             "name": "seq_write",
             "value": 2118.0859375,
+            "unit": "MiB"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b98d3cc11203835d764dbe9aa17d9145d8aa847c",
+          "message": "Bump EmbarkStudios/cargo-deny-action from 2.1.1 to 2.1.3 (#2066)\n\nBumps\n[EmbarkStudios/cargo-deny-action](https://github.com/embarkstudios/cargo-deny-action)\nfrom 2.1.1 to 2.1.3.\n<details>\n<summary>Release notes</summary>\n<p><em>Sourced from <a\nhref=\"https://github.com/embarkstudios/cargo-deny-action/releases\">EmbarkStudios/cargo-deny-action's\nreleases</a>.</em></p>\n<blockquote>\n<h2>Release 2.1.3 - cargo-deny 0.22.0</h2>\n<h3>Changed</h3>\n<ul>\n<li><a\nhref=\"https://redirect.github.com/EmbarkStudios/cargo-deny/pull/923\">PR#923</a>\nresolved <a\nhref=\"https://redirect.github.com/EmbarkStudios/cargo-deny/issues/920\">#920</a>\nby emitting a new <code>advisory-withdrawn</code> diagnostic when an\nignored advisory has been withdrawn in the advisory database and the\nignore can be removed, instead of emitting\n<code>advisory-not-detected</code>.</li>\n<li><a\nhref=\"https://redirect.github.com/EmbarkStudios/cargo-deny/pull/924\">PR#924</a>\nresolved <a\nhref=\"https://redirect.github.com/EmbarkStudios/cargo-deny/issues/922\">#922</a>\nby changing <code>advisories.unmaintained</code> to default to\n<code>workspace</code> scope instead of <code>all</code>.</li>\n</ul>\n<h2>Release 2.1.2 - cargo-deny 0.21.0</h2>\n<h3>Fixed</h3>\n<ul>\n<li><a\nhref=\"https://redirect.github.com/EmbarkStudios/cargo-deny/pull/893\">PR#893</a>\nresolved <a\nhref=\"https://redirect.github.com/EmbarkStudios/cargo-deny/issues/892\">#892</a>\nby correctly handling url matching when using IP hosts.</li>\n<li><a\nhref=\"https://redirect.github.com/EmbarkStudios/cargo-deny/pull/895\">PR#895</a>\nfixed an issue where <code>--target</code> could not be passed multiple\ntimes in the CLI.</li>\n<li><a\nhref=\"https://redirect.github.com/EmbarkStudios/cargo-deny/pull/885\">PR#885</a>\nresolved <a\nhref=\"https://redirect.github.com/EmbarkStudios/cargo-deny/issues/772\">#772</a>\nby not emitting diagnostics for unused workspace dependencies when those\ncrates were explicitly excluded from the graph by the user.</li>\n<li><a\nhref=\"https://redirect.github.com/EmbarkStudios/cargo-deny/pull/887\">PR#887</a>\nresolved <a\nhref=\"https://redirect.github.com/EmbarkStudios/cargo-deny/issues/707\">#707</a>\nby ignoring renamed packages when checking for workspace\nduplicates.</li>\n<li><a\nhref=\"https://redirect.github.com/EmbarkStudios/cargo-deny/pull/902\">PR#902</a>\nresolved <a\nhref=\"https://redirect.github.com/EmbarkStudios/cargo-deny/issues/898\">#898</a>\nby adding the <a\nhref=\"https://embarkstudios.github.io/cargo-deny/checks/bans/diags.html#unmatched-allow-build-script\"><code>unmatched-allow-build-script</code></a>\nand <a\nhref=\"https://embarkstudios.github.io/cargo-deny/checks/bans/diags.html#allowed-crate-without-build-script\"><code>allowed-crate-without-build-script</code></a>\ndiagnostics.</li>\n<li><a\nhref=\"https://redirect.github.com/EmbarkStudios/cargo-deny/pull/911\">PR#911</a>\nresolved <a\nhref=\"https://redirect.github.com/EmbarkStudios/cargo-deny/issues/910\">#910</a>\nby visiting each crate once when checking build-time dependents, so a\ndependency cycle no longer overflows the stack.</li>\n<li><a\nhref=\"https://redirect.github.com/EmbarkStudios/cargo-deny/pull/915\">PR#915</a>\nresolved <a\nhref=\"https://redirect.github.com/EmbarkStudios/cargo-deny/issues/914\">#914</a>\nby ignoring a trailing slash when exactly matching source urls, so that\n<a\nhref=\"https://embarkstudios.github.io/cargo-deny/checks/licenses/cfg.html#ignore-sources\"><code>licenses.private.ignore-sources</code></a>\ncan match sparse registries.</li>\n</ul>\n<h3>Added</h3>\n<ul>\n<li><a\nhref=\"https://redirect.github.com/EmbarkStudios/cargo-deny/pull/899\">PR#899</a>\nresolved <a\nhref=\"https://redirect.github.com/EmbarkStudios/cargo-deny/issues/896\">#896</a>\nby searching for configuration in <code>.config</code> as well.</li>\n<li><a\nhref=\"https://redirect.github.com/EmbarkStudios/cargo-deny/pull/904\">PR#904</a>\nresolved <a\nhref=\"https://redirect.github.com/EmbarkStudios/cargo-deny/issues/754\">#754</a>\nand <a\nhref=\"https://redirect.github.com/EmbarkStudios/cargo-deny/issues/889\">#889</a>\nby adding 3 new configuration fields:\n<ul>\n<li><a\nhref=\"https://embarkstudios.github.io/cargo-deny/checks/advisories/cfg.html#ignore-expiry\"><code>advisories.ignore-expiry</code></a>\n- The default duration after the publishing of an advisory that an\n<code>advisories.ignore</code> will function for it. Once the current\ndate surpasses that expiry the ignore will not prevent the diagnostic\nfor the advisory being emitted. This also accepts an absolute date.</li>\n<li><a\nhref=\"https://embarkstudios.github.io/cargo-deny/checks/advisories/cfg.html#expiry\"><code>advisories.ignore.expiry</code></a>\nis the same as the above, but scoped to a particular ignore. This value\noverrides the default.</li>\n<li><a\nhref=\"https://embarkstudios.github.io/cargo-deny/checks/advisories/cfg.html#allow\"><code>advisories.ignore.allow</code></a>\nonly allows specific crates by <a\nhref=\"https://embarkstudios.github.io/cargo-deny/checks/cfg.html#package-specs\">PackageSpec</a>\nto depend on the crate(s) that the advisory applies to, intended to\nprevent new crates or versions from being added to the graph that\nincrease the number of edges and thus making it harder to update/remove\nthe affected crate.</li>\n</ul>\n</li>\n<li><a\nhref=\"https://redirect.github.com/EmbarkStudios/cargo-deny/pull/906\">PR#906</a>\nchanged the diagnostics for advisories and yanked crates to\nconditionally show the <code>(try cargo update -p &lt;affected\ncrate&gt;)</code> and instead detect if any dependents use 1 or more\nversion requirements that preclude updating to an\nunaffected/patched/unyanked version.</li>\n</ul>\n<h3>Deprecated</h3>\n<ul>\n<li><a\nhref=\"https://redirect.github.com/EmbarkStudios/cargo-deny/pull/903\">PR#903</a>\ndeprecated the <code>advisories.git-fetch-with-cli</code> configuration\nfield, which has done nothing since <a\nhref=\"https://redirect.github.com/EmbarkStudios/cargo-deny/pull/830\">PR#830</a>.</li>\n</ul>\n</blockquote>\n</details>\n<details>\n<summary>Commits</summary>\n<ul>\n<li><a\nhref=\"https://github.com/EmbarkStudios/cargo-deny-action/commit/17aeb3c839e42274e2b8adf721c8c65edfdc74dd\"><code>17aeb3c</code></a>\nBump to 0.22.0</li>\n<li><a\nhref=\"https://github.com/EmbarkStudios/cargo-deny-action/commit/70f81531115945ba6eb6b941ec9d39d063438eb9\"><code>70f8153</code></a>\nBump to 0.21.0</li>\n<li><a\nhref=\"https://github.com/EmbarkStudios/cargo-deny-action/commit/9c67a826e39827395bfa619cd85cb2aaeb43cfaa\"><code>9c67a82</code></a>\nFix template</li>\n<li><a\nhref=\"https://github.com/EmbarkStudios/cargo-deny-action/commit/6c2969969cbf56ffc51b64df89b258a816bc335d\"><code>6c29699</code></a>\nUpdate README.md (<a\nhref=\"https://redirect.github.com/embarkstudios/cargo-deny-action/issues/108\">#108</a>)</li>\n<li>See full diff in <a\nhref=\"https://github.com/embarkstudios/cargo-deny-action/compare/3c6349835b2b7b196a839186cb8b78e02f7b5f25...17aeb3c839e42274e2b8adf721c8c65edfdc74dd\">compare\nview</a></li>\n</ul>\n</details>\n<br />\n\n\n[![Dependabot compatibility\nscore](https://dependabot-badges.githubapp.com/badges/compatibility_score?dependency-name=EmbarkStudios/cargo-deny-action&package-manager=github_actions&previous-version=2.1.1&new-version=2.1.3)](https://docs.github.com/en/github/managing-security-vulnerabilities/about-dependabot-security-updates#about-compatibility-scores)\n\nDependabot will resolve any conflicts with this PR as long as you don't\nalter it yourself. You can also trigger a rebase manually by commenting\n`@dependabot rebase`.\n\n[//]: # (dependabot-automerge-start)\n[//]: # (dependabot-automerge-end)\n\n---\n\n<details>\n<summary>Dependabot commands and options</summary>\n<br />\n\nYou can trigger Dependabot actions by commenting on this PR:\n- `@dependabot rebase` will rebase this PR\n- `@dependabot recreate` will recreate this PR, overwriting any edits\nthat have been made to it\n- `@dependabot show <dependency name> ignore conditions` will show all\nof the ignore conditions of the specified dependency\n- `@dependabot ignore this major version` will close this PR and stop\nDependabot creating any more for this major version (unless you reopen\nthe PR or upgrade to it yourself)\n- `@dependabot ignore this minor version` will close this PR and stop\nDependabot creating any more for this minor version (unless you reopen\nthe PR or upgrade to it yourself)\n- `@dependabot ignore this dependency` will close this PR and stop\nDependabot creating any more for this dependency (unless you reopen the\nPR or upgrade to it yourself)\n\n\n</details>\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
+          "timestamp": "2026-11-30T13:18:34Z",
+          "tree_id": "790b8c9299a79e5ff08b24457aa95417151f42f2",
+          "url": "https://github.com/awslabs/mountpoint-s3/commit/b98d3cc11203835d764dbe9aa17d9145d8aa847c"
+        },
+        "date": 1796053788700,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "mix_1r4w",
+            "value": 10563.4140625,
+            "unit": "MiB"
+          },
+          {
+            "name": "mix_2r2w",
+            "value": 8386.18359375,
+            "unit": "MiB"
+          },
+          {
+            "name": "mix_4r1w",
+            "value": 10463.015625,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_write_direct",
+            "value": 2341.83203125,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_write",
+            "value": 2118.53515625,
             "unit": "MiB"
           }
         ]
