@@ -450,8 +450,8 @@ async fn read_static_keys(profile_name: Option<&str>) -> provider::Result {
 }
 
 /// Whether the selected profile (`profile_name`, or the one selected by `AWS_PROFILE`) holds static
-/// keys: it has `aws_access_key_id`, and none of the role, `credential_source`, `credential_process`
-/// and IAM Identity Center settings, which the SDK's profile provider uses first.
+/// keys: it has `aws_access_key_id` but none of the role, `credential_source`, IAM Identity Center,
+/// `login_session` and `credential_process` settings, which the SDK's profile provider uses first.
 async fn profile_has_static_keys(profile_name: Option<&str>) -> bool {
     aws_config::profile::load(
         &Fs::real(),
@@ -462,12 +462,15 @@ async fn profile_has_static_keys(profile_name: Option<&str>) -> bool {
     .await
     .is_ok_and(|profiles| {
         profiles.get("aws_access_key_id").is_some()
+            // The settings that aws-config's profile provider uses before static keys, in its order:
+            // `role_arn` for a role, then those of `base_provider` in `profile/credentials/repr.rs`.
             && [
                 "role_arn",
                 "credential_source",
-                "credential_process",
                 "sso_session",
                 "sso_start_url",
+                "login_session",
+                "credential_process",
             ]
             .iter()
             .all(|key| profiles.get(key).is_none())
