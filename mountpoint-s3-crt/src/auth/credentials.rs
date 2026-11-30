@@ -140,9 +140,9 @@ impl CredentialsProvider {
     }
 
     /// Creates the EC2 instance metadata (IMDS) credentials provider, without a cache. It uses
-    /// IMDSv2, and falls back to IMDSv1 when the token request fails, unless
-    /// [CredentialsProviderImdsOptions::ec2_metadata_v1_disabled] is set. Its requests go through the
-    /// proxy in `HTTP_PROXY`, unless `NO_PROXY` covers the IMDS address.
+    /// IMDSv2, and falls back to IMDSv1 when the token request fails for any reason but an invalid
+    /// request (400), unless [CredentialsProviderImdsOptions::ec2_metadata_v1_disabled] is set.
+    /// Its requests go through the proxy in `HTTP_PROXY`, unless `NO_PROXY` covers the IMDS address.
     pub fn new_imds(allocator: &Allocator, options: CredentialsProviderImdsOptions) -> Result<Self, Error> {
         auth_library_init(allocator);
 

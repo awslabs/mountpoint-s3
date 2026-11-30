@@ -260,8 +260,8 @@ impl SdkCredentialsChain {
 }
 
 /// Credentials from EC2 instance metadata through the CRT's IMDS provider, which falls back to
-/// IMDSv1 when the IMDSv2 token request fails, as Mountpoint's CRT chain does. The SDK's own IMDS
-/// provider only uses IMDSv2.
+/// IMDSv1 when the IMDSv2 token request fails for any reason but an invalid request (400), as
+/// Mountpoint's CRT chain does. The SDK's own IMDS provider only uses IMDSv2.
 #[derive(Debug, Clone)]
 struct CrtImdsCredentials {
     /// The CRT's provider, or why there is none.

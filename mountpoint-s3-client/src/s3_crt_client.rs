@@ -396,8 +396,8 @@ fn tls_error_to_new_client_error(err: CrtTlsError) -> NewClientError {
 }
 
 /// A credentials provider for EC2 instance metadata (IMDS), with its own single-thread event loop.
-/// It uses IMDSv2, and falls back to IMDSv1 when the token request fails, unless
-/// `ec2_metadata_v1_disabled` is set. It doesn't cache credentials.
+/// It uses IMDSv2, and falls back to IMDSv1 when the token request fails for any reason but an
+/// invalid request (400), unless `ec2_metadata_v1_disabled` is set. It doesn't cache credentials.
 pub fn imds_credentials_provider(ec2_metadata_v1_disabled: bool) -> Result<CredentialsProvider, CrtError> {
     let allocator = Allocator::default();
     // A single event loop is enough for the few requests sent to IMDS. The provider keeps it,
