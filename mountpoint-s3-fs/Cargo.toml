@@ -99,7 +99,7 @@ block_size = []
 event_log = []
 manifest = ["csv", "rusqlite"]
 
-# In-memory test doubles (InMemoryMetadata); enabled for this crate's own tests
+# In-memory test doubles (InMemoryMetadata, InMemoryData); enabled for this crate's own tests
 mock = ["mountpoint-s3-client/mock"]
 
 # Features for choosing tests

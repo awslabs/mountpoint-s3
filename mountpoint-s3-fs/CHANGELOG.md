@@ -3,6 +3,7 @@
 * `S3Filesystem` reads and writes object data through the new `data_client::DataClient` trait instead of an `ObjectClient`. `data_client::PrefetchUploadClient` implements it with the `Prefetcher` and the `Uploader`. ([#2094](https://github.com/awslabs/mountpoint-s3/pull/2094))
 * Move the prefetch and upload settings from `S3FilesystemConfig` to `PrefetcherConfig` and `UploaderConfig`, which `MountpointConfig` and `PrefetchUploadClient::new` take. ([#2094](https://github.com/awslabs/mountpoint-s3/pull/2094))
 * `Uploader::start_incremental_upload` no longer takes a `checksum_algorithm` argument. `AppendUploadRequest::complete` returns only the `Option<PutObjectResult>`. The new `AppendUploadRequest::commit` uploads what an incremental upload wrote so far and keeps the upload open for further writes. ([#2094](https://github.com/awslabs/mountpoint-s3/pull/2094))
+* Add `data_client::InMemoryData` to the `mock` feature: a `DataClient` that reads and writes the objects of a `MockBucket` directly, for tests. ([#2094](https://github.com/awslabs/mountpoint-s3/pull/2094))
 
 ## v0.13.0 (December 10, 2026)
 

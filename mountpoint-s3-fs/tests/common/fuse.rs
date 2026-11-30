@@ -11,7 +11,7 @@ use mountpoint_s3_client::checksums::crc32c;
 use mountpoint_s3_client::config::S3ClientAuthConfig;
 use mountpoint_s3_client::types::{Checksum, PutObjectSingleParams, UploadChecksum};
 use mountpoint_s3_fs::data_cache::DataCache;
-use mountpoint_s3_fs::data_client::PrefetchUploadClient;
+use mountpoint_s3_fs::data_client::{DataClient, PrefetchUploadClient};
 use mountpoint_s3_fs::fuse::session::FuseSession;
 use mountpoint_s3_fs::fuse::{ErrorLogger, S3FuseFilesystem};
 #[cfg(feature = "manifest")]
@@ -347,12 +347,33 @@ pub fn create_fuse_session<Client, Metadata>(
     runtime: Runtime,
     s3_path: S3Path,
     mount_dir: TempDir,
-    test_config: TestSessionConfig,
+    mut test_config: TestSessionConfig,
 ) -> MountedSession
 where
     Client: ObjectClient + Clone + Send + Sync + 'static,
     Metadata: MetadataClient + Clone + 'static,
 {
+    let fs = create_filesystem(
+        client,
+        metadata,
+        prefetcher_builder,
+        pool,
+        runtime,
+        s3_path,
+        std::mem::take(&mut test_config.filesystem_config),
+        std::mem::take(&mut test_config.uploader_config),
+        #[cfg(feature = "manifest")]
+        test_config.manifest.take(),
+    );
+    mount_filesystem(fs, mount_dir, test_config)
+}
+
+/// Mount `fs` on `mount_dir`, with the FUSE options of `test_config`.
+pub fn mount_filesystem<Data: DataClient>(
+    fs: S3Filesystem<Data>,
+    mount_dir: TempDir,
+    test_config: TestSessionConfig,
+) -> MountedSession {
     // Only the user running the tests can access the mount, as with `mount-s3` without
     // `--allow-other`/`--allow-root`. Tests expect to be the only clients of the file system:
     // other processes, such as file scanners, could otherwise open files the tests have just
@@ -365,18 +386,6 @@ where
     // `SessionACL::Owner` mounts without `allow_other`, as `mount-s3` does without `--allow-other`/`--allow-root`.
     let session_acl = fuser::SessionACL::Owner;
 
-    let fs = create_filesystem(
-        client,
-        metadata,
-        prefetcher_builder,
-        pool,
-        runtime,
-        s3_path,
-        test_config.filesystem_config,
-        test_config.uploader_config,
-        #[cfg(feature = "manifest")]
-        test_config.manifest,
-    );
     let fs = S3FuseFilesystem::new(fs, test_config.error_logger);
     let mut config = fuser::Config::default();
     config.mount_options = options.clone();

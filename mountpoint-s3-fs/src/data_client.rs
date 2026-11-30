@@ -30,6 +30,11 @@ use crate::object::ObjectId;
 mod prefetch_upload;
 pub use prefetch_upload::{PrefetchReader, PrefetchUploadClient, UploadWriter};
 
+#[cfg(any(test, feature = "mock"))]
+mod in_memory;
+#[cfg(any(test, feature = "mock"))]
+pub use in_memory::{InMemoryData, InMemoryReader, InMemoryWriter};
+
 /// Opens readers and writers over S3 objects for the file system.
 pub trait DataClient: Send + Sync + 'static {
     /// Reads the data of one object.

@@ -17,7 +17,7 @@ use fuser::{FileHandle, FileType};
 use futures::future::{BoxFuture, FutureExt};
 use mountpoint_s3_client::ObjectClient;
 use mountpoint_s3_client::mock_client::{MockClient, MockObject};
-use mountpoint_s3_fs::data_client::PrefetchUploadClient;
+use mountpoint_s3_fs::data_client::InMemoryData;
 use mountpoint_s3_fs::fs::{CacheConfig, Errno, INodeNo, OpenFlags, ToErrno};
 use mountpoint_s3_fs::s3::Prefix;
 use mountpoint_s3_fs::{S3Filesystem, S3FilesystemConfig};
@@ -25,7 +25,7 @@ use proptest::prelude::*;
 use proptest_derive::Arbitrary;
 use tracing::{debug, debug_span, trace};
 
-use crate::common::{DirectoryReply, make_test_filesystem_with_in_memory_metadata};
+use crate::common::{DirectoryReply, make_in_memory_test_filesystem};
 use crate::reftests::generators::{FileContent, FileSize, Name, TreeNode, ValidName, flatten_tree, gen_tree};
 use crate::reftests::reference::{File, Node, Reference};
 
@@ -190,7 +190,7 @@ pub struct Harness {
     /// Reference model for the system under test (SUT) to be compared against.
     reference: Reference,
     /// The system under test (SUT) that we compare against the [Self::reference].
-    fs: S3Filesystem<PrefetchUploadClient<Arc<MockClient>>>,
+    fs: S3Filesystem<InMemoryData>,
     /// An S3 client, used for performing operations against the 'remote' S3.
     client: Arc<MockClient>,
     bucket: String,
@@ -200,7 +200,7 @@ pub struct Harness {
 impl Harness {
     /// Create a new test harness
     pub fn new(
-        fs: S3Filesystem<PrefetchUploadClient<Arc<MockClient>>>,
+        fs: S3Filesystem<InMemoryData>,
         client: Arc<MockClient>,
         reference: Reference,
         bucket: &str,
@@ -802,7 +802,7 @@ mod read_only {
             readdir_size: 5,
             ..Default::default()
         };
-        let (client, fs) = make_test_filesystem_with_in_memory_metadata(BUCKET_NAME, &test_prefix, config);
+        let (client, fs) = make_in_memory_test_filesystem(BUCKET_NAME, &test_prefix, config);
 
         let namespace = flatten_tree(tree);
         for (key, object) in namespace.iter() {
@@ -955,7 +955,7 @@ mod mutations {
             },
             ..Default::default()
         };
-        let (client, fs) = make_test_filesystem_with_in_memory_metadata(BUCKET_NAME, &test_prefix, config);
+        let (client, fs) = make_in_memory_test_filesystem(BUCKET_NAME, &test_prefix, config);
 
         let namespace = flatten_tree(initial_tree);
         for (key, object) in namespace.iter() {
