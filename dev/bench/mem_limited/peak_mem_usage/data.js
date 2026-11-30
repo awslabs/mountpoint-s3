@@ -1,142 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796056806291,
+  "lastUpdate": 1796060569251,
   "repoUrl": "https://github.com/awslabs/mountpoint-s3",
   "entries": {
     "Throughput Benchmark - Peak Memory Usage (S3 Standard, Memory-Limited)": [
-      {
-        "commit": {
-          "author": {
-            "email": "renanmag@amazon.co.uk",
-            "name": "Renan Magagnin",
-            "username": "renanmagagnin"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": false,
-          "id": "31b7fd21940f3aec759e57bc041822b561fe0290",
-          "message": "Bump rusqlite to 0.41 to fix RUSTSEC-2026-0459 (#2031)\n\nBump `rusqlite` to 0.41 (`libsqlite3-sys` 0.39.1) to fix\n[RUSTSEC-2026-0459](https://rustsec.org/advisories/RUSTSEC-2026-0459),\nwhich fails `cargo deny` and blocks the merge queue\n([failure](https://github.com/awslabs/mountpoint-s3/actions/runs/42625679396/job/129188703909)).\n\n### Does this change impact existing behavior?\n\nNo\n\n### Does this change need a changelog entry? Does it require a version\nchange?\n\nNo\n\n---\n\nBy submitting this pull request, I confirm that my contribution is made\nunder the terms of the Apache 2.0 license and I agree to the terms of\nthe [Developer Certificate of Origin\n(DCO)](https://developercertificate.org/).\n\nSigned-off-by: Renan Magagnin <renanmag@amazon.co.uk>",
-          "timestamp": "2026-11-09T15:02:45Z",
-          "tree_id": "3ff32059a6f4810b70f24743e0dc0fb21c7a21e7",
-          "url": "https://github.com/awslabs/mountpoint-s3/commit/31b7fd21940f3aec759e57bc041822b561fe0290"
-        },
-        "date": 1794246511080,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "mix_1r4w",
-            "value": 472.73828125,
-            "unit": "MiB"
-          },
-          {
-            "name": "mix_2r2w",
-            "value": 472.95703125,
-            "unit": "MiB"
-          },
-          {
-            "name": "mix_4r1w",
-            "value": 460.015625,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_4t_direct",
-            "value": 55.43359375,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_4t_direct_small",
-            "value": 91.26171875,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_4t",
-            "value": 56.80859375,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_4t_small",
-            "value": 89.546875,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_direct",
-            "value": 46.3359375,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_direct_small",
-            "value": 59.625,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read",
-            "value": 47.828125,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_small",
-            "value": 59.8125,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_4t_direct",
-            "value": 435.2578125,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_4t_direct_small",
-            "value": 84.3984375,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_4t",
-            "value": 435.90234375,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_4t_small",
-            "value": 86.74609375,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_direct",
-            "value": 331.05859375,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_direct_small",
-            "value": 53.51171875,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read",
-            "value": 331.5390625,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_skip_17m",
-            "value": 333.2890625,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_small",
-            "value": 54.1953125,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_write_direct",
-            "value": 433.03125,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_write",
-            "value": 362.0703125,
-            "unit": "MiB"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -4019,6 +3885,140 @@ window.BENCHMARK_DATA = {
           {
             "name": "seq_write",
             "value": 344.875,
+            "unit": "MiB"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "8de3996a7dc8b86ce588fc0877f72da1fc3c4754",
+          "message": "Bump slackapi/slack-github-action from 4.0.0 to 4.1.0 (#2068)\n\nBumps\n[slackapi/slack-github-action](https://github.com/slackapi/slack-github-action)\nfrom 4.0.0 to 4.1.0.\n<details>\n<summary>Release notes</summary>\n<p><em>Sourced from <a\nhref=\"https://github.com/slackapi/slack-github-action/releases\">slackapi/slack-github-action's\nreleases</a>.</em></p>\n<blockquote>\n<h2>Slack GitHub Action v4.1.0</h2>\n<h3>Minor Changes</h3>\n<ul>\n<li>c28a16b: feat: log a warning with the reason a request failed when\nthe &quot;errors&quot; option is not true</li>\n</ul>\n<h3>Patch Changes</h3>\n<ul>\n<li>7eee320: fix: send requests through the configured proxy using the\nundici version that matches the node runtime</li>\n</ul>\n</blockquote>\n</details>\n<details>\n<summary>Changelog</summary>\n<p><em>Sourced from <a\nhref=\"https://github.com/slackapi/slack-github-action/blob/main/CHANGELOG.md\">slackapi/slack-github-action's\nchangelog</a>.</em></p>\n<blockquote>\n<h1>slack-github-action</h1>\n<h2>4.1.0</h2>\n<h3>Minor Changes</h3>\n<ul>\n<li>c28a16b: feat: log a warning with the reason a request failed when\nthe &quot;errors&quot; option is not true</li>\n</ul>\n<h3>Patch Changes</h3>\n<ul>\n<li>7eee320: fix: send requests through the configured proxy using the\nundici version that matches the node runtime</li>\n</ul>\n<h2>4.0.0</h2>\n<h3>Major Changes</h3>\n<ul>\n<li>\n<p>b1974f0: build: parse yaml with more strict multiline indentation\nrules</p>\n<p>Internal dependencies of <a\nhref=\"https://github.com/nodeca/js-yaml/blob/master/CHANGELOG.md#500---2026-06-20\"><code>js-yaml@v5</code></a>\nmake YAML parsing more strict and compliant with the YAML specification.\nIndentation is now required for values that span multiple lines against\nthe base value.</p>\n<p>See the YAML <a\nhref=\"https://yaml.org/spec/1.2.2/#63-line-prefixes\">line prefixes</a>\nspec for the expected indentation rule:</p>\n<pre lang=\"diff\"><code>  channel: &quot;C0123&quot;\n  text: &quot;first line\n<ul>\n<li>second line&quot;</li>\n</ul>\n<ul>\n<li>second line&quot;<br />\n</code></pre></li>\n</ul>\n</li>\n</ul>\n<h3>Patch Changes</h3>\n<ul>\n<li>654bb72: chore: provide global fetch proxied configurations with\nupdates to web api and webhook packages</li>\n</ul>\n<h2>3.0.5</h2>\n<h3>Patch Changes</h3>\n<ul>\n<li>96fddbe: fix: revert multiline yaml parsing indentation change</li>\n</ul>\n<h2>3.0.4</h2>\n<h3>Patch Changes</h3>\n<ul>\n<li>fa03fe4: refactor: send webhooks with the <a\nhref=\"https://docs.slack.dev/tools/node-slack-sdk/webhook\"><code>@slack/webhook</code></a>\npackage</li>\n</ul>\n<h2>3.0.3</h2>\n<h3>Patch Changes</h3>\n<!-- raw HTML omitted -->\n</blockquote>\n<p>... (truncated)</p>\n</details>\n<details>\n<summary>Commits</summary>\n<ul>\n<li><a\nhref=\"https://github.com/slackapi/slack-github-action/commit/0bc3581177d9a0f8d555e07689384b376528e8fa\"><code>0bc3581</code></a>\nchore: release</li>\n<li><a\nhref=\"https://github.com/slackapi/slack-github-action/commit/787fe354cddf61df0a33bc349adf9fb80237e3fb\"><code>787fe35</code></a>\nchore: release (<a\nhref=\"https://redirect.github.com/slackapi/slack-github-action/issues/674\">#674</a>)</li>\n<li><a\nhref=\"https://github.com/slackapi/slack-github-action/commit/15ec5f2275116d6309f0758f65d9effc9a0ddbe2\"><code>15ec5f2</code></a>\nbuild(deps): bump <code>@​slack/webhook</code> from 8.0.2 to 8.1.0 (<a\nhref=\"https://redirect.github.com/slackapi/slack-github-action/issues/717\">#717</a>)</li>\n<li><a\nhref=\"https://github.com/slackapi/slack-github-action/commit/89b97563a4f31f4875dd87711581919e6bdc7107\"><code>89b9756</code></a>\nbuild(deps): bump <code>@​slack/web-api</code> from 8.4.0 to 8.5.0 (<a\nhref=\"https://redirect.github.com/slackapi/slack-github-action/issues/716\">#716</a>)</li>\n<li><a\nhref=\"https://github.com/slackapi/slack-github-action/commit/cd7f31ec0f098b406fd8f6a8808e3d11dee36185\"><code>cd7f31e</code></a>\nci: check Dependabot updates daily with a 7 day cooldown (<a\nhref=\"https://redirect.github.com/slackapi/slack-github-action/issues/713\">#713</a>)</li>\n<li><a\nhref=\"https://github.com/slackapi/slack-github-action/commit/7eee3205c7faf4eed27fa215b50d1fe5a1dc8e4f\"><code>7eee320</code></a>\nfix: proxy input always fails due to an undici version mismatch (<a\nhref=\"https://redirect.github.com/slackapi/slack-github-action/issues/675\">#675</a>)</li>\n<li><a\nhref=\"https://github.com/slackapi/slack-github-action/commit/d343670ff9ceb62df89a301c255f0910f8dca647\"><code>d343670</code></a>\nbuild(deps-dev): bump <code>@​biomejs/biome</code> from 2.6.4 to 2.6.8\n(<a\nhref=\"https://redirect.github.com/slackapi/slack-github-action/issues/712\">#712</a>)</li>\n<li><a\nhref=\"https://github.com/slackapi/slack-github-action/commit/54280802c42dff74cc29744adaf17f90cc269cbb\"><code>5428080</code></a>\nbuild(deps): bump <code>@​slack/web-api</code> from 8.2.0 to 8.4.0 (<a\nhref=\"https://redirect.github.com/slackapi/slack-github-action/issues/710\">#710</a>)</li>\n<li><a\nhref=\"https://github.com/slackapi/slack-github-action/commit/a7401f26c0f7ffe6985eaa71d90ada0306609d19\"><code>a7401f2</code></a>\nbuild(deps): bump undici from 8.12.3 to 8.12.4 (<a\nhref=\"https://redirect.github.com/slackapi/slack-github-action/issues/711\">#711</a>)</li>\n<li><a\nhref=\"https://github.com/slackapi/slack-github-action/commit/ec0f442b3b61fe8ac877eb1a78a9871b598e84e1\"><code>ec0f442</code></a>\nci: separate release notification errors for safe retries (<a\nhref=\"https://redirect.github.com/slackapi/slack-github-action/issues/708\">#708</a>)</li>\n<li>Additional commits viewable in <a\nhref=\"https://github.com/slackapi/slack-github-action/compare/dcb1066f776dd043e64d0e8ba94ca15cc7e1875d...0bc3581177d9a0f8d555e07689384b376528e8fa\">compare\nview</a></li>\n</ul>\n</details>\n<br />\n\n\n[![Dependabot compatibility\nscore](https://dependabot-badges.githubapp.com/badges/compatibility_score?dependency-name=slackapi/slack-github-action&package-manager=github_actions&previous-version=4.0.0&new-version=4.1.0)](https://docs.github.com/en/github/managing-security-vulnerabilities/about-dependabot-security-updates#about-compatibility-scores)\n\nDependabot will resolve any conflicts with this PR as long as you don't\nalter it yourself. You can also trigger a rebase manually by commenting\n`@dependabot rebase`.\n\n[//]: # (dependabot-automerge-start)\n[//]: # (dependabot-automerge-end)\n\n---\n\n<details>\n<summary>Dependabot commands and options</summary>\n<br />\n\nYou can trigger Dependabot actions by commenting on this PR:\n- `@dependabot rebase` will rebase this PR\n- `@dependabot recreate` will recreate this PR, overwriting any edits\nthat have been made to it\n- `@dependabot show <dependency name> ignore conditions` will show all\nof the ignore conditions of the specified dependency\n- `@dependabot ignore this major version` will close this PR and stop\nDependabot creating any more for this major version (unless you reopen\nthe PR or upgrade to it yourself)\n- `@dependabot ignore this minor version` will close this PR and stop\nDependabot creating any more for this minor version (unless you reopen\nthe PR or upgrade to it yourself)\n- `@dependabot ignore this dependency` will close this PR and stop\nDependabot creating any more for this dependency (unless you reopen the\nPR or upgrade to it yourself)\n\n\n</details>\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
+          "timestamp": "2026-11-30T13:35:09Z",
+          "tree_id": "195b65438b977e87d8136d1b59e168f79daf1b4b",
+          "url": "https://github.com/awslabs/mountpoint-s3/commit/8de3996a7dc8b86ce588fc0877f72da1fc3c4754"
+        },
+        "date": 1796060569164,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "mix_1r4w",
+            "value": 473.74609375,
+            "unit": "MiB"
+          },
+          {
+            "name": "mix_2r2w",
+            "value": 476.14453125,
+            "unit": "MiB"
+          },
+          {
+            "name": "mix_4r1w",
+            "value": 468.109375,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_4t_direct",
+            "value": 55.18359375,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_4t_direct_small",
+            "value": 91.671875,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_4t",
+            "value": 57.29296875,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_4t_small",
+            "value": 89.09375,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_direct",
+            "value": 47.21484375,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_direct_small",
+            "value": 60.140625,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read",
+            "value": 48.2734375,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_small",
+            "value": 64.33984375,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_4t_direct",
+            "value": 433.87109375,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_4t_direct_small",
+            "value": 85.67578125,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_4t",
+            "value": 434.56640625,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_4t_small",
+            "value": 88.0078125,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_direct",
+            "value": 331.046875,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_direct_small",
+            "value": 53.68359375,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read",
+            "value": 331.6953125,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_skip_17m",
+            "value": 332.8515625,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_small",
+            "value": 54.4296875,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_write_direct",
+            "value": 436.81640625,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_write",
+            "value": 345.8828125,
             "unit": "MiB"
           }
         ]
