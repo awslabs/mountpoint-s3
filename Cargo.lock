@@ -2882,6 +2882,7 @@ dependencies = [
  "futures",
  "hdrhistogram",
  "hex",
+ "http",
  "http-body-util",
  "humansize",
  "hyper",
