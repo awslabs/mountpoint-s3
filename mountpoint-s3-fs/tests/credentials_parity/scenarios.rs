@@ -264,6 +264,24 @@ fn assume_role_profiles() -> Vec<Scenario> {
             .env("AWS_REGION", "us-west-2")
             .sts()
             .expect([signed_with_token("ROLE-r1").requests([assume_role("sts.us-west-2.amazonaws.com", "BASE")])]),
+        scenario("role: AWS_DEFAULT_REGION")
+            .file(CONFIG, role("source_profile = base\n"))
+            .file(CREDENTIALS, format!("[base]\n{}", keys("BASE")))
+            .env("AWS_DEFAULT_REGION", "us-west-2")
+            .sts()
+            .expect([signed_with_token("ROLE-r1").requests([assume_role("sts.us-west-2.amazonaws.com", "BASE")])]),
+        scenario("role: AWS_REGION over the profile's region")
+            .file(CONFIG, role("source_profile = base\nregion = eu-west-1\n"))
+            .file(CREDENTIALS, format!("[base]\n{}", keys("BASE")))
+            .env("AWS_REGION", "us-west-2")
+            .sts()
+            .expect([signed_with_token("ROLE-r1").requests([assume_role("sts.us-west-2.amazonaws.com", "BASE")])]),
+        scenario("role: AWS_PROFILE")
+            .file(CONFIG, format!("[profile named]\nrole_arn = {ROLE_R1}\nsource_profile = base\nregion = eu-west-1\n"))
+            .file(CREDENTIALS, format!("[base]\n{}", keys("BASE")))
+            .env("AWS_PROFILE", "named")
+            .sts()
+            .expect([signed_with_token("ROLE-r1").requests([assume_role("sts.eu-west-1.amazonaws.com", "BASE")])]),
         env_keys(scenario("role: credential_source = Environment"), "ENV")
             .file(
                 CONFIG,
@@ -337,6 +355,15 @@ fn assume_role_profiles() -> Vec<Scenario> {
             .sts()
             .expect([signed_with_token("ROLE-r1").requests([assume_role("sts.custom.test", "BASE")])])
             .sdk_adopted(CHANGELOG, [no_credentials()]),
+        scenario("role: services section without an STS entry")
+            .file(
+                CONFIG,
+                role("source_profile = base\nregion = us-west-2\nendpoint_url = https://sts.custom.test\nservices = custom\n\n[services custom]\ns3 =\n  endpoint_url = https://s3.custom.test\n"),
+            )
+            .file(CREDENTIALS, format!("[base]\n{}", keys("BASE")))
+            .sts()
+            .expect([signed_with_token("ROLE-r1").requests([assume_role("sts.us-west-2.amazonaws.com", "BASE")])])
+            .sdk_adopted(CHANGELOG, [signed_with_token("ROLE-r1").requests([assume_role("sts.custom.test", "BASE")])]),
         scenario("role: STS fails")
             .file(CONFIG, role("source_profile = base\n"))
             .file(CREDENTIALS, format!("[base]\n{}", keys("BASE")))
@@ -381,6 +408,14 @@ fn assume_role_profiles() -> Vec<Scenario> {
             .sts()
             .expect([no_credentials()])
             .sdk_adopted(CHANGELOG, [signed_with_token("ROLE-r1").requests([assume_role("sts.custom.test", "BASE")])]),
+        scenario("role: empty AWS_ENDPOINT_URL_STS")
+            .file(CONFIG, role("source_profile = base\n"))
+            .file(CREDENTIALS, format!("[base]\n{}", keys("BASE")))
+            .env("AWS_REGION", "us-west-2")
+            .env("AWS_ENDPOINT_URL_STS", "")
+            .sts()
+            .expect([signed_with_token("ROLE-r1").requests([assume_role("sts.us-west-2.amazonaws.com", "BASE")])])
+            .sdk_todo("to be decided: the SDK panics on an empty endpoint variable", [no_credentials()]),
         scenario("role: AWS_ENDPOINT_URL as a URL")
             .file(CONFIG, role("source_profile = base\n"))
             .file(CREDENTIALS, format!("[base]\n{}", keys("BASE")))
@@ -395,12 +430,28 @@ fn assume_role_profiles() -> Vec<Scenario> {
             .env("AWS_ENDPOINT_URL_STS", "sts.custom.test")
             .sts()
             .expect([no_credentials()]),
+        scenario("role: AWS_ENDPOINT_URL_STS as a URL, no region")
+            .file(CONFIG, role("source_profile = base\n"))
+            .file(CREDENTIALS, format!("[base]\n{}", keys("BASE")))
+            .env("AWS_ENDPOINT_URL_STS", "https://sts.custom.test")
+            .sts()
+            .expect([no_credentials()])
+            .sdk_adopted(CHANGELOG, [signed_with_token("ROLE-r1").requests([assume_role("sts.custom.test", "BASE")])]),
         scenario("role: FIPS and dual-stack settings")
             .file(CONFIG, role("source_profile = base\n"))
             .file(CREDENTIALS, format!("[base]\n{}", keys("BASE")))
             .env("AWS_REGION", "us-west-2")
             .env("AWS_USE_FIPS_ENDPOINT", "true")
             .env("AWS_USE_DUALSTACK_ENDPOINT", "true")
+            .sts()
+            .expect([signed_with_token("ROLE-r1").requests([assume_role("sts.us-west-2.amazonaws.com", "BASE")])]),
+        scenario("role: FIPS and dual-stack settings in the profile")
+            .file(
+                CONFIG,
+                role("source_profile = base\nuse_fips_endpoint = true\nuse_dualstack_endpoint = true\n"),
+            )
+            .file(CREDENTIALS, format!("[base]\n{}", keys("BASE")))
+            .env("AWS_REGION", "us-west-2")
             .sts()
             .expect([signed_with_token("ROLE-r1").requests([assume_role("sts.us-west-2.amazonaws.com", "BASE")])]),
         scenario("role: endpoint_url in the profile")
@@ -453,9 +504,63 @@ fn web_identity() -> Vec<Scenario> {
                 CHANGELOG,
                 [signed_with_token("ROLE-w1").requests([assume_role_with_web_identity("sts.amazonaws.com")])],
             ),
+        scenario("web identity: profile, AWS_ENDPOINT_URL as a URL, with IMDS available")
+            .file("token", "web-identity-token")
+            .file(CONFIG, profile("region = eu-west-1\n"))
+            .env("AWS_ENDPOINT_URL", "https://sts.custom.test")
+            .imds(imds("IMDS-1"))
+            .sts()
+            .expect([signed_with_token("IMDS-1").requests(imds_v2())]),
+        scenario("web identity: profile, AWS_ENDPOINT_URL as a URL, --profile")
+            .file("token", "web-identity-token")
+            .file(
+                CONFIG,
+                format!("[profile named]\nrole_arn = {ROLE_W1}\nweb_identity_token_file = {{home}}/token\nregion = eu-west-1\n"),
+            )
+            .env("AWS_ENDPOINT_URL", "https://sts.custom.test")
+            .profile("named")
+            .sts()
+            .expect([no_credentials()]),
+        scenario("web identity: profile, endpoint_url as a URL, with IMDS available")
+            .file("token", "web-identity-token")
+            .file(CONFIG, profile("region = eu-west-1\nendpoint_url = https://sts.custom.test\n"))
+            .imds(imds("IMDS-1"))
+            .sts()
+            .expect([signed_with_token("IMDS-1").requests(imds_v2())]),
+        scenario("web identity: role on a web identity profile, AWS_ENDPOINT_URL as a URL, with IMDS available")
+            .file("token", "web-identity-token")
+            .file(
+                CONFIG,
+                format!("[default]\nrole_arn = {ROLE_R1}\nsource_profile = wi\nregion = eu-west-1\n\n[profile wi]\nrole_arn = {ROLE_W1}\nweb_identity_token_file = {{home}}/token\nregion = eu-west-1\n"),
+            )
+            .env("AWS_ENDPOINT_URL", "https://sts.custom.test")
+            .imds(imds("IMDS-1"))
+            .sts()
+            .expect([signed_with_token("IMDS-1").requests(imds_v2())]),
+        scenario("web identity: profile, STS endpoint in a services section")
+            .file("token", "web-identity-token")
+            .file(
+                CONFIG,
+                profile("region = eu-west-1\nservices = custom\n\n[services custom]\nsts =\n  endpoint_url = https://sts.custom.test\n"),
+            )
+            .sts()
+            .expect([no_credentials()])
+            .sdk_adopted(
+                CHANGELOG,
+                [signed_with_token("ROLE-w1").requests([assume_role_with_web_identity("sts.custom.test")])],
+            ),
         web_identity_env(scenario("web identity: AWS_ENDPOINT_URL_STS as a URL"))
             .env("AWS_REGION", "eu-west-1")
             .env("AWS_ENDPOINT_URL_STS", "https://sts.custom.test")
+            .sts()
+            .expect([no_credentials()])
+            .sdk_adopted(
+                CHANGELOG,
+                [signed_with_token("ROLE-w1").requests([assume_role_with_web_identity("sts.custom.test")])],
+            ),
+        web_identity_env(scenario("web identity: AWS_ENDPOINT_URL_STS as a URL, no region"))
+            .env("AWS_ENDPOINT_URL_STS", "https://sts.custom.test")
+            .file(CONFIG, "[default]\n")
             .sts()
             .expect([no_credentials()])
             .sdk_adopted(
@@ -474,6 +579,14 @@ fn web_identity() -> Vec<Scenario> {
             .expect([
                 signed_with_token("ROLE-w1").requests([assume_role_with_web_identity("sts.eu-west-1.amazonaws.com")])
             ]),
+        web_identity_env(scenario("web identity: environment, region and STS endpoint in the profile"))
+            .file(CONFIG, "[default]\nregion = eu-west-1\nendpoint_url = sts.custom.test\n")
+            .sts()
+            .expect([signed_with_token("ROLE-w1").requests([assume_role_with_web_identity("sts.custom.test")])])
+            .sdk_adopted(
+                CHANGELOG,
+                [signed_with_token("ROLE-w1").requests([assume_role_with_web_identity("sts.eu-west-1.amazonaws.com")])],
+            ),
         web_identity_env(scenario("web identity: STS fails"))
             .env("AWS_REGION", "eu-west-1")
             .sts_failing(403)
