@@ -17,6 +17,7 @@ use aws_sdk_s3::operation::{RequestId as _, RequestIdExt as _};
 use aws_sdk_s3::primitives::DateTime;
 use aws_sdk_s3::types::{Object, OptionalObjectAttributes, RequestPayer};
 use mountpoint_s3_client::types::RestoreStatus;
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use regex::Regex;
 use thiserror::Error;
 use time::OffsetDateTime;
@@ -32,6 +33,16 @@ const HEAD_OBJECT: &str = "HeadObject";
 const LIST_OBJECTS: &str = "ListObjectsV2";
 const DELETE_OBJECT: &str = "DeleteObject";
 const RENAME_OBJECT: &str = "RenameObject";
+
+/// The characters to percent-encode in the source key of a RenameObject request. S3
+/// percent-decodes `x-amz-rename-source` to get the source key. Every character except the
+/// unreserved characters of RFC 3986 and `/` is encoded.
+const RENAME_SOURCE_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~')
+    .remove(b'/');
 
 /// A [MetadataClient] that sends the superblock's requests with an S3 client from the AWS SDK for
 /// Rust (see [build_sdk_client](super::sdk_client::build_sdk_client)).
@@ -213,7 +224,7 @@ impl MetadataClient for SdkMetadataClient {
             .rename_object()
             .bucket(bucket)
             .key(dst_key)
-            .rename_source(src_key)
+            .rename_source(utf8_percent_encode(src_key, RENAME_SOURCE_ENCODE_SET).to_string())
             .set_destination_if_none_match((!overwrite).then(|| "*".to_owned()))
             .customize();
         if let Some(bucket_owner) = &self.bucket_owner {
@@ -722,10 +733,14 @@ mod tests {
                 .respond_with(ResponseTemplate::new(200)),
         );
 
-        block_on(fixture.client().rename_object(BUCKET, "dir/src", "dir/dst", overwrite)).unwrap();
+        let src_key = "dir/a b+c%41é\t ";
+        block_on(fixture.client().rename_object(BUCKET, src_key, "dir/dst", overwrite)).unwrap();
 
         let request = fixture.request();
-        assert_eq!(header(&request, "x-amz-rename-source"), Some("dir/src"));
+        assert_eq!(
+            header(&request, "x-amz-rename-source"),
+            Some("dir/a%20b%2Bc%2541%C3%A9%09%20")
+        );
         let expected_if_none_match = (!overwrite).then_some("*");
         assert_eq!(header(&request, "if-none-match"), expected_if_none_match);
         assert!(header(&request, "x-amz-client-token").is_some_and(|token| !token.is_empty()));
@@ -992,7 +1007,7 @@ mod tests {
                 r#"operation=ListObjectsV2 bucket="{BUCKET}" prefix="" delimiter="/" max_keys=1000 continued=false"#
             ),
             Operation::Delete => format!(r#"operation=DeleteObject bucket="{BUCKET}" key="key""#),
-            Operation::Rename => format!(r#"operation=RenameObject bucket="{BUCKET}" key="dst" src_key="src""#),
+            Operation::Rename => format!(r#"operation=RenameObject bucket="{BUCKET}" key="dst" src_key="s rc""#),
         }
     }
 
@@ -1058,7 +1073,7 @@ mod tests {
                     Operation::Head => client.head_object(BUCKET, "key").await.map(|_| ()),
                     Operation::List => client.list_objects(BUCKET, None, "/", 1000, "").await.map(|_| ()),
                     Operation::Delete => client.delete_object(BUCKET, "key").await,
-                    Operation::Rename => client.rename_object(BUCKET, "src", "dst", false).await,
+                    Operation::Rename => client.rename_object(BUCKET, "s rc", "dst", false).await,
                 }
             })
         });

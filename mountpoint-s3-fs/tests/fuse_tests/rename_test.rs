@@ -88,6 +88,65 @@ async fn rename_basic_tests_mock(prefix: &str) {
     rename_basic_tests(fuse::mock_server_session::new, prefix).await;
 }
 
+/// Renames a file whose name has characters that the client percent-encodes in the rename source.
+async fn rename_special_characters_test<F>(creator_fn: F, prefix: &str, name: &str)
+where
+    F: TestSessionCreator,
+{
+    let test_session_config = TestSessionConfig {
+        filesystem_config: S3FilesystemConfig {
+            s3_personality: S3Personality::ExpressOneZone,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let test_session = creator_fn(prefix, test_session_config).await;
+    let test_client = test_session.client();
+    let main_dir = test_session.mount_path().join("dir");
+
+    let source_key = format!("dir/{name}");
+    let destination_name = format!("renamed {name}");
+    let destination_key = format!("dir/{destination_name}");
+    test_client.put_object(&source_key, b"hello world").await.unwrap();
+
+    fs::rename(main_dir.join(name), main_dir.join(&destination_name)).expect("rename should succeed");
+
+    assert!(
+        test_client.contains_key(&destination_key).await.unwrap(),
+        "destination object must now exist in S3"
+    );
+    assert!(
+        !test_client.contains_key(&source_key).await.unwrap(),
+        "source object must no longer exist in S3"
+    );
+}
+
+#[cfg(feature = "s3express_tests")]
+#[test_case("a%41b.txt"; "percent escape")]
+#[test_case("é日本.txt"; "non-ASCII")]
+#[test_case("a\tb.txt"; "tab")]
+#[test_case("a.txt "; "trailing space")]
+#[test_case("a b+c&d=e?f#g.txt"; "other special characters")]
+#[tokio::test]
+async fn rename_special_characters_test_s3(name: &str) {
+    rename_special_characters_test(fuse::s3_session::new, "rename_special_characters_test", name).await;
+}
+
+#[test_case("", "a%41b.txt"; "no prefix, percent escape")]
+#[test_case("", "é日本.txt"; "no prefix, non-ASCII")]
+#[test_case("", "a\tb.txt"; "no prefix, tab")]
+#[test_case("", "a.txt "; "no prefix, trailing space")]
+#[test_case("", "a b+c&d=e?f#g.txt"; "no prefix, other special characters")]
+#[test_case("rename_special_characters_test", "a%41b.txt"; "prefix, percent escape")]
+#[test_case("rename_special_characters_test", "é日本.txt"; "prefix, non-ASCII")]
+#[test_case("rename_special_characters_test", "a\tb.txt"; "prefix, tab")]
+#[test_case("rename_special_characters_test", "a.txt "; "prefix, trailing space")]
+#[test_case("rename_special_characters_test", "a b+c&d=e?f#g.txt"; "prefix, other special characters")]
+#[tokio::test]
+async fn rename_special_characters_test_mock(prefix: &str, name: &str) {
+    rename_special_characters_test(fuse::mock_server_session::new, prefix, name).await;
+}
+
 async fn rename_simplewithcache_test<F>(creator_fn: F, prefix: &str)
 where
     F: TestSessionCreator,
