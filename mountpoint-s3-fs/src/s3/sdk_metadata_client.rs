@@ -367,7 +367,8 @@ fn rename_object_error(status: Option<u16>, code: Option<&str>) -> Option<Metada
         (404, _) => Some(MetadataErrorKind::NotFound),
         (412, _) => Some(MetadataErrorKind::PreconditionFailed),
         (501, _) => Some(MetadataErrorKind::NotImplemented),
-        (400, Some("KeyTooLong")) => Some(MetadataErrorKind::KeyTooLong),
+        // S3 answers `KeyTooLongError` for a destination key over 1024 bytes. `KeyTooLong` is also accepted.
+        (400, Some("KeyTooLongError" | "KeyTooLong")) => Some(MetadataErrorKind::KeyTooLong),
         (400, Some(_)) => Some(MetadataErrorKind::Other),
         _ => None,
     }
@@ -756,7 +757,8 @@ mod tests {
     #[test_case(Operation::Rename, 404, Some("NoSuchKey"), MetadataErrorKind::NotFound, ExpectedMeta::None; "rename no such key")]
     #[test_case(Operation::Rename, 412, Some("PreconditionFailed"), MetadataErrorKind::PreconditionFailed, ExpectedMeta::None; "rename precondition failed")]
     #[test_case(Operation::Rename, 501, Some("NotImplemented"), MetadataErrorKind::NotImplemented, ExpectedMeta::None; "rename not implemented")]
-    #[test_case(Operation::Rename, 400, Some("KeyTooLong"), MetadataErrorKind::KeyTooLong, ExpectedMeta::None; "rename key too long")]
+    #[test_case(Operation::Rename, 400, Some("KeyTooLongError"), MetadataErrorKind::KeyTooLong, ExpectedMeta::None; "rename key too long, KeyTooLongError")]
+    #[test_case(Operation::Rename, 400, Some("KeyTooLong"), MetadataErrorKind::KeyTooLong, ExpectedMeta::None; "rename key too long, KeyTooLong")]
     #[test_case(Operation::Rename, 400, Some("InvalidRequest"), MetadataErrorKind::Other, ExpectedMeta::None; "rename invalid request")]
     #[test_case(Operation::Rename, 403, Some("AccessDenied"), MetadataErrorKind::Other, ExpectedMeta::Response; "rename access denied")]
     fn test_errors(
