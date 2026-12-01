@@ -25,6 +25,8 @@
 
 * `ClientConfig::create_clients` fails if its `tokio::runtime::Handle` belongs to a current-thread runtime.
 
+* `SdkClientConfig::tls_config` sets a CA bundle that replaces the default trust store of the client built by `build_sdk_client`. `ClientConfig::create_clients` gives the metadata client the CA bundle of `ClientConfig::tls_config`. `SdkClientError::CaBundle` and `SdkCredentialsError::CaBundle` report a CA bundle that can't be loaded, with a `CaBundleError`.
+
 ## v0.12.0 (November 12, 2026)
 
 * Add experimental environment variable `UNSTABLE_MOUNTPOINT_DISABLE_RETRY_QUOTA` to turn off the S3 client's retry quota. ([#2032](https://github.com/awslabs/mountpoint-s3/pull/2032))

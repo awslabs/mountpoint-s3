@@ -61,15 +61,14 @@ use aws_credential_types::provider::{self, ProvideCredentials, SharedCredentials
 use aws_runtime::env_config::file::EnvConfigFiles;
 use aws_runtime::env_config::property::PropertiesKey;
 use aws_sdk_s3::config::SharedHttpClient;
-use aws_smithy_http_client::ConnectorBuilder;
 use aws_smithy_http_client::proxy::ProxyConfig;
-use aws_smithy_http_client::tls::{self, TlsContext, TrustStore};
 use aws_types::os_shim_internal::{Env, Fs};
 use mountpoint_s3_client::config::{CredentialsProvider, TlsConfig, imds_credentials_provider};
 use mountpoint_s3_client::error::CrtError;
 use thiserror::Error;
 use tracing::{debug, error};
 
+use super::sdk_client::{CaBundleError, ca_bundle_tls_context, https_client};
 use crate::sync::Arc;
 #[cfg(doc)]
 use tokio::runtime::Handle;
@@ -147,16 +146,8 @@ pub enum SdkCredentialsError {
     ProfileNotFound(String),
     #[error("invalid AWS credentials: failed to load the shared AWS config and credentials files")]
     ProfileFiles(#[source] ProfileFileLoadError),
-    #[error("failed to read the CA bundle {path:?} for the credential providers")]
-    CaBundle {
-        path: PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
-    #[error("invalid CA bundle {path:?} for the credential providers: {reason}")]
-    InvalidCaBundle { path: PathBuf, reason: String },
-    #[error("invalid TLS configuration for the credential providers")]
-    Tls(#[source] aws_smithy_http_client::HttpClientError),
+    #[error("failed to load the CA bundle for the credential providers")]
+    CaBundle(#[source] CaBundleError),
     #[error("failed to create the credentials provider")]
     Provider(#[source] CrtError),
 }
@@ -200,7 +191,13 @@ impl SdkCredentialsSource {
         if let SdkCredentialsChain::Profile(name) = &config.chain {
             check_profile_exists(name).await?;
         }
-        let http_client = config.trust_store_path.as_ref().map(https_client).transpose()?;
+        let http_client = match &config.trust_store_path {
+            Some(path) => {
+                let tls_context = ca_bundle_tls_context(path).map_err(SdkCredentialsError::CaBundle)?;
+                Some(https_client(tls_context, ProxyConfig::from_env()))
+            }
+            None => None,
+        };
         let sts_regions = StsRegions::resolve(&config.chain, &Env::real(), &Fs::real()).await;
         let imds_v1_disabled = imds_v1_disabled(config.chain.profile_name()).await;
         Ok(Self {
@@ -698,56 +695,6 @@ async fn check_profile_exists(name: &str) -> Result<(), SdkCredentialsError> {
     Ok(())
 }
 
-/// An HTTPS client whose trust store is only the certificates in the given PEM file, and which uses
-/// the proxy environment variables.
-fn https_client(ca_bundle_path: &PathBuf) -> Result<SharedHttpClient, SdkCredentialsError> {
-    let pem = std::fs::read(ca_bundle_path).map_err(|source| SdkCredentialsError::CaBundle {
-        path: ca_bundle_path.clone(),
-        source,
-    })?;
-    check_ca_bundle(&pem).map_err(|reason| SdkCredentialsError::InvalidCaBundle {
-        path: ca_bundle_path.clone(),
-        reason,
-    })?;
-    let trust_store = TrustStore::empty().with_native_roots(false).with_pem_certificate(pem);
-    let tls_context = TlsContext::builder()
-        .with_trust_store(trust_store)
-        .build()
-        .map_err(SdkCredentialsError::Tls)?;
-    // As in the SDK's default HTTPS client, the proxy environment variables apply.
-    Ok(
-        aws_smithy_http_client::Builder::new().build_with_connector_fn(move |settings, runtime_components| {
-            let mut builder = ConnectorBuilder::default()
-                .tls_provider(tls::Provider::Rustls(tls::rustls_provider::CryptoMode::AwsLc))
-                .tls_context(tls_context.clone());
-            builder.set_connector_settings(settings.cloned());
-            if let Some(components) = runtime_components {
-                builder.set_sleep_impl(components.sleep_impl());
-            }
-            builder.set_proxy_config(Some(ProxyConfig::from_env()));
-            builder.build()
-        }),
-    )
-}
-
-/// Check that a PEM CA bundle holds at least one certificate and that every certificate in it can
-/// be a trust anchor. The HTTPS client parses the bundle only when it first connects, and panics if
-/// it can't, which would fail every query.
-fn check_ca_bundle(pem: &[u8]) -> Result<(), String> {
-    use rustls::pki_types::CertificateDer;
-    use rustls::pki_types::pem::PemObject as _;
-
-    let mut roots = rustls::RootCertStore::empty();
-    for certificate in CertificateDer::pem_slice_iter(pem) {
-        let certificate = certificate.map_err(|e| e.to_string())?;
-        roots.add(certificate).map_err(|e| e.to_string())?;
-    }
-    if roots.is_empty() {
-        return Err("no certificates found".to_owned());
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use std::io::Write as _;
@@ -759,7 +706,7 @@ mod tests {
     use rusty_fork::rusty_fork_test;
 
     use super::*;
-    use tokio::runtime::{Builder, Handle, Runtime};
+    use tokio::runtime::{Builder, Runtime};
 
     const ENV_ACCESS_KEY_ID: &str = "AKIAENVIRONMENT";
     const PROCESS_ACCESS_KEY_ID: &str = "AKIACREDPROCESS";
@@ -828,13 +775,6 @@ echo '{{"Version": 1, "AccessKeyId": "{PROCESS_ACCESS_KEY_ID}", "SecretAccessKey
     /// environment: it starts threads.
     fn new_runtime() -> Runtime {
         Builder::new_multi_thread().enable_all().build().unwrap()
-    }
-
-    /// A handle to a runtime that lives until the test process exits. Build it only after setting
-    /// up the environment: it starts threads.
-    fn test_handle() -> Handle {
-        static RUNTIME: OnceLock<Runtime> = OnceLock::new();
-        RUNTIME.get_or_init(new_runtime).handle().clone()
     }
 
     fn shared_credentials(config: SdkCredentialsConfig) -> (SharedCredentials, Runtime) {
@@ -951,32 +891,6 @@ echo '{{"Version": 1, "AccessKeyId": "{PROCESS_ACCESS_KEY_ID}", "SecretAccessKey
             });
         }
 
-        #[test]
-        fn invalid_ca_bundle_fails_creation() {
-            let dir = tempfile::tempdir().unwrap();
-            isolate_environment(dir.path());
-            for (name, contents) in [
-                ("empty.pem", ""),
-                ("no-certificates.pem", "not a certificate\n"),
-                ("bad-certificate.pem", "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"),
-            ] {
-                let path = dir.path().join(name);
-                write_file(&path, contents);
-                let tls_config = TlsConfig::new().with_trust_store_path(&path);
-                let config = SdkCredentialsConfig::new(SdkCredentialsChain::Default).tls_config(&tls_config);
-                let err = test_handle().block_on(SharedCredentials::from_sdk(config, test_handle())).unwrap_err();
-                assert!(matches!(err, SdkCredentialsError::InvalidCaBundle { .. }), "{name}: {err:?}");
-            }
-        }
 
-        #[test]
-        fn unreadable_ca_bundle_fails_creation() {
-            let dir = tempfile::tempdir().unwrap();
-            isolate_environment(dir.path());
-            let tls_config = TlsConfig::new().with_trust_store_path(dir.path().join("missing.pem"));
-            let config = SdkCredentialsConfig::new(SdkCredentialsChain::Default).tls_config(&tls_config);
-            let err = test_handle().block_on(SharedCredentials::from_sdk(config, test_handle())).unwrap_err();
-            assert!(matches!(err, SdkCredentialsError::CaBundle { .. }), "{err:?}");
-        }
     }
 }

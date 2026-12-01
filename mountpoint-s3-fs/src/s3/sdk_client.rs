@@ -7,16 +7,20 @@
 //! other settings from the SDK's own environment variables and profile files.
 
 use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use aws_sdk_s3::config::retry::{RetryConfig, RetryPartition, TokenBucket};
 use aws_sdk_s3::config::timeout::TimeoutConfig;
 use aws_sdk_s3::config::{
     BehaviorVersion, IdentityCache, Region, RequestChecksumCalculation, ResponseChecksumValidation,
-    SharedCredentialsProvider, StalledStreamProtectionConfig,
+    SharedCredentialsProvider, SharedHttpClient, StalledStreamProtectionConfig,
 };
+use aws_smithy_http_client::ConnectorBuilder;
+use aws_smithy_http_client::proxy::ProxyConfig;
+use aws_smithy_http_client::tls::{self, TlsContext, TrustStore};
 use mountpoint_s3_client::config::{
-    AddressingStyle, Allocator, EndpointConfig, INITIAL_RETRY_BACKOFF, MAX_RETRY_BACKOFF, Uri,
+    AddressingStyle, Allocator, EndpointConfig, INITIAL_RETRY_BACKOFF, MAX_RETRY_BACKOFF, TlsConfig, Uri,
 };
 use thiserror::Error;
 
@@ -51,6 +55,7 @@ pub struct SdkClientConfig {
     auth: SdkClientAuth,
     max_attempts: Option<NonZeroUsize>,
     retry_quota: bool,
+    trust_store_path: Option<PathBuf>,
 }
 
 impl SdkClientConfig {
@@ -62,6 +67,7 @@ impl SdkClientConfig {
             auth,
             max_attempts: None,
             retry_quota: true,
+            trust_store_path: None,
         }
     }
 
@@ -78,6 +84,13 @@ impl SdkClientConfig {
     /// even while S3 keeps failing requests.
     pub fn retry_quota(mut self, retry_quota: bool) -> Self {
         self.retry_quota = retry_quota;
+        self
+    }
+
+    /// The TLS configuration for the client's HTTPS requests. Its CA bundle, if any, replaces the
+    /// default trust store.
+    pub fn tls_config(mut self, tls_config: &TlsConfig) -> Self {
+        self.trust_store_path = tls_config.trust_store_path.clone();
         self
     }
 }
@@ -97,6 +110,29 @@ pub enum SdkClientError {
     /// The endpoint URL in [EndpointConfig] is not valid UTF-8.
     #[error("the S3 endpoint URL is not valid UTF-8")]
     EndpointNotUtf8,
+    /// The CA bundle in [SdkClientConfig::tls_config] could not be loaded.
+    #[error("failed to load the CA bundle for the S3 client")]
+    CaBundle(#[source] CaBundleError),
+}
+
+/// Error loading the CA bundle that replaces the default trust store of an HTTPS client for the AWS
+/// SDK for Rust.
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum CaBundleError {
+    /// The CA bundle could not be read.
+    #[error("failed to read the CA bundle {path:?}")]
+    Read {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    /// The CA bundle holds no certificates, or a certificate that can't be a trust anchor.
+    #[error("invalid CA bundle {path:?}: {reason}")]
+    Invalid { path: PathBuf, reason: String },
+    /// The TLS configuration could not be built from the CA bundle.
+    #[error("invalid TLS configuration")]
+    Tls(#[source] aws_smithy_http_client::HttpClientError),
 }
 
 /// Build an S3 client from the AWS SDK for Rust with the given configuration.
@@ -116,14 +152,18 @@ pub enum SdkClientError {
 ///   response body stays below 1 byte per second for 30 s;
 /// * request checksums and response checksum validation only when an operation requires them;
 /// * session authentication for S3 Express One Zone buckets, whatever the value of
-///   `AWS_S3_DISABLE_EXPRESS_SESSION_AUTH`.
+///   `AWS_S3_DISABLE_EXPRESS_SESSION_AUTH`;
+/// * with a CA bundle in [SdkClientConfig::tls_config], an HTTPS client whose trust store is only the
+///   certificates in the bundle.
 ///
 /// The client's futures need a Tokio runtime to run on. Building the client doesn't need one.
+/// Building it reads the CA bundle, if any, with blocking I/O.
 ///
 /// # Errors
 ///
 /// Returns [SdkClientError::InvalidEndpoint] if `AWS_ENDPOINT_URL` is used and can't be parsed,
-/// and [SdkClientError::EndpointNotUtf8] if the endpoint URL in [EndpointConfig] isn't valid UTF-8.
+/// [SdkClientError::EndpointNotUtf8] if the endpoint URL in [EndpointConfig] isn't valid UTF-8,
+/// and [SdkClientError::CaBundle] if the CA bundle can't be read or holds no valid certificates.
 pub fn build_sdk_client(config: &SdkClientConfig) -> Result<aws_sdk_s3::Client, SdkClientError> {
     let endpoint_config = &config.endpoint_config;
     // Later behavior versions change the retry behavior (Retry Behavior 2.1) and add read timeouts.
@@ -187,7 +227,61 @@ pub fn build_sdk_client(config: &SdkClientConfig) -> Result<aws_sdk_s3::Client, 
         SdkClientAuth::NoSigning => builder.allow_no_auth(),
     };
 
+    if let Some(ca_bundle_path) = &config.trust_store_path {
+        let tls_context = ca_bundle_tls_context(ca_bundle_path).map_err(SdkClientError::CaBundle)?;
+        builder = builder.http_client(https_client(tls_context, ProxyConfig::from_env()));
+    }
+
     Ok(aws_sdk_s3::Client::from_conf(builder.build()))
+}
+
+/// A TLS context whose trust store is only the certificates in the PEM file at `ca_bundle_path`.
+pub(crate) fn ca_bundle_tls_context(ca_bundle_path: &Path) -> Result<TlsContext, CaBundleError> {
+    let pem = std::fs::read(ca_bundle_path).map_err(|source| CaBundleError::Read {
+        path: ca_bundle_path.to_owned(),
+        source,
+    })?;
+    check_ca_bundle(&pem).map_err(|reason| CaBundleError::Invalid {
+        path: ca_bundle_path.to_owned(),
+        reason,
+    })?;
+    let trust_store = TrustStore::empty().with_native_roots(false).with_pem_certificate(pem);
+    TlsContext::builder()
+        .with_trust_store(trust_store)
+        .build()
+        .map_err(CaBundleError::Tls)
+}
+
+/// An HTTPS client for the AWS SDK for Rust with the given TLS context and proxy configuration.
+pub(crate) fn https_client(tls_context: TlsContext, proxy_config: ProxyConfig) -> SharedHttpClient {
+    aws_smithy_http_client::Builder::new().build_with_connector_fn(move |settings, runtime_components| {
+        let mut builder = ConnectorBuilder::default()
+            .tls_provider(tls::Provider::Rustls(tls::rustls_provider::CryptoMode::AwsLc))
+            .tls_context(tls_context.clone());
+        builder.set_connector_settings(settings.cloned());
+        if let Some(components) = runtime_components {
+            builder.set_sleep_impl(components.sleep_impl());
+        }
+        builder.set_proxy_config(Some(proxy_config.clone()));
+        builder.build()
+    })
+}
+
+/// Check that a PEM CA bundle holds at least one certificate and that every certificate in it can
+/// be a trust anchor. The HTTPS client panics on a bundle that it can't parse.
+fn check_ca_bundle(pem: &[u8]) -> Result<(), String> {
+    use rustls::pki_types::CertificateDer;
+    use rustls::pki_types::pem::PemObject as _;
+
+    let mut roots = rustls::RootCertStore::empty();
+    for certificate in CertificateDer::pem_slice_iter(pem) {
+        let certificate = certificate.map_err(|e| e.to_string())?;
+        roots.add(certificate).map_err(|e| e.to_string())?;
+    }
+    if roots.is_empty() {
+        return Err("no certificates found".to_owned());
+    }
+    Ok(())
 }
 
 /// The endpoint URL to use: the one in `endpoint_config` or, if it has none, the value of
@@ -587,6 +681,24 @@ mod tests {
 
     const CREATE_SESSION_RESPONSE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <CreateSessionResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Credentials><SessionToken>TESTSESSIONTOKEN</SessionToken><SecretAccessKey>TESTSECRETKEY</SecretAccessKey><AccessKeyId>ASIATESTKEYID</AccessKeyId><Expiration>2099-01-01T00:00:00Z</Expiration></Credentials></CreateSessionResult>"#;
+
+    #[test]
+    fn unreadable_ca_bundle_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = ca_bundle_tls_context(&dir.path().join("missing.pem")).unwrap_err();
+        assert!(matches!(err, CaBundleError::Read { .. }), "{err:?}");
+    }
+
+    #[test_case(""; "empty")]
+    #[test_case("not a certificate\n"; "no certificates")]
+    #[test_case("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"; "bad certificate")]
+    fn invalid_ca_bundle_is_an_error(contents: &str) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ca.pem");
+        std::fs::write(&path, contents).unwrap();
+        let err = ca_bundle_tls_context(&path).unwrap_err();
+        assert!(matches!(err, CaBundleError::Invalid { .. }), "{err:?}");
+    }
 }
 
 #[cfg(test)]
