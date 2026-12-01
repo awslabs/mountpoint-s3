@@ -33,8 +33,9 @@ const RENAME_OBJECT: &str = "RenameObject";
 /// A [MetadataClient] that sends the superblock's requests with an S3 client from the AWS SDK for
 /// Rust (see [build_sdk_client](super::sdk_client::build_sdk_client)).
 ///
-/// Each request's future enters the client's Tokio runtime while it is polled, so it can be polled
-/// anywhere, inside or outside a runtime. Dropping the future cancels the request.
+/// Each request's future enters the client's Tokio runtime while it is polled and when it is
+/// dropped, so it can be polled and dropped anywhere, inside or outside a runtime. Dropping the
+/// future cancels the request.
 #[derive(Debug, Clone)]
 pub struct SdkMetadataClient {
     /// Sends the requests.
@@ -72,12 +73,13 @@ impl SdkMetadataClient {
         self
     }
 
-    /// Wait for `request`, entering the Tokio runtime while it is polled, as the SDK client's
-    /// futures need. Dropping the returned future drops `request`, which cancels the request.
+    /// Wait for `request`, entering the Tokio runtime while it is polled and when it is dropped, as
+    /// the SDK client's futures need. Dropping the returned future drops `request`, which cancels
+    /// the request.
     async fn run<T>(&self, request: impl Future<Output = Result<T, MetadataError>> + Send) -> Result<T, MetadataError> {
         InRuntime {
             tokio_handle: self.tokio_handle.clone(),
-            future: Box::pin(request),
+            future: Some(Box::pin(request)),
         }
         .await
     }
@@ -245,10 +247,11 @@ impl Intercept for ExpectedBucketOwner {
     }
 }
 
-/// A future that enters a Tokio runtime each time it is polled.
+/// A future that enters a Tokio runtime each time it is polled, and when it is dropped.
 struct InRuntime<F> {
     tokio_handle: Handle,
-    future: Pin<Box<F>>,
+    /// The inner future, taken out only to drop it inside the runtime.
+    future: Option<Pin<Box<F>>>,
 }
 
 impl<F: Future> Future for InRuntime<F> {
@@ -257,7 +260,20 @@ impl<F: Future> Future for InRuntime<F> {
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<F::Output> {
         let this = self.get_mut();
         let _guard = this.tokio_handle.enter();
-        this.future.as_mut().poll(cx)
+        this.future
+            .as_mut()
+            .expect("the future is only taken when dropped")
+            .as_mut()
+            .poll(cx)
+    }
+}
+
+impl<F> Drop for InRuntime<F> {
+    fn drop(&mut self) {
+        // Dropping an SDK request can spawn a task, for example when the HTTP client returns the
+        // request's connection to its pool.
+        let _guard = self.tokio_handle.enter();
+        self.future.take();
     }
 }
 
@@ -843,6 +859,30 @@ mod tests {
         ) -> SharedHttpConnector {
             self.clone().into_shared()
         }
+    }
+
+    /// Dropping a future that was polled drops its inner future inside the runtime, as code that
+    /// spawns a task when it is dropped needs.
+    #[test]
+    fn test_dropping_in_runtime_enters_the_runtime() {
+        struct SpawnOnDrop;
+
+        impl Drop for SpawnOnDrop {
+            fn drop(&mut self) {
+                tokio::spawn(async {});
+            }
+        }
+
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let mut future = InRuntime {
+            tokio_handle: runtime.handle().clone(),
+            future: Some(Box::pin(async {
+                let _spawn_on_drop = SpawnOnDrop;
+                std::future::pending::<()>().await
+            })),
+        };
+        assert!((&mut future).now_or_never().is_none());
+        drop(future);
     }
 
     #[test]
