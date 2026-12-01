@@ -32,6 +32,7 @@
 * Add `s3::sdk_client::seed_random_generator`, which starts a background thread that seeds the random number generator of aws-lc, the cryptography library of the clients built by `build_sdk_client`. Called early at startup, it saves the first TLS handshake of these clients the time that aws-lc takes to seed its generator.
 
 * The client built by `build_sdk_client` records Mountpoint's S3 request metrics (`s3.request_count`, `s3.request_errors`, `s3.request_canceled`, `s3.request_first_byte_latency` and `s3.request_total_latency`) for each attempt of its requests, except its S3 Express One Zone `CreateSession` requests. They are labelled with the operation name, such as `HeadObject`. Errors are also labelled with the response's HTTP status, which is `-1` for an attempt without a response.
+* `SdkClientConfig::user_agent` sets the `User-Agent` header of the requests that the client built by `build_sdk_client` sends, except its S3 Express One Zone `CreateSession` requests. Without it, the client sends the user agent of `UserAgent::new(None)`, as the CRT client does. `ClientConfig::create_clients` gives both clients the user agent in `ClientConfig::user_agent`.
 
 ## v0.13.0 (December 10, 2026)
 
