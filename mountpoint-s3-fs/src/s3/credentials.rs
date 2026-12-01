@@ -194,7 +194,7 @@ impl SdkCredentialsSource {
         let http_client = match &config.trust_store_path {
             Some(path) => {
                 let tls_context = ca_bundle_tls_context(path).map_err(SdkCredentialsError::CaBundle)?;
-                Some(https_client(tls_context, ProxyConfig::from_env()))
+                Some(https_client(tls_context, ProxyConfig::from_env(), None))
             }
             None => None,
         };

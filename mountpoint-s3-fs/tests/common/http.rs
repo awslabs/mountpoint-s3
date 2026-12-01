@@ -164,9 +164,9 @@ where
         .await;
 }
 
-/// An HTTP proxy that records the target of the request on each connection, such as
-/// `CONNECT <host>:<port>` for a tunnel. It opens the tunnels it is asked for and refuses other
-/// requests.
+/// An HTTP proxy that records the target of the first request on each connection:
+/// `CONNECT <host>:<port>` for a tunnel, or `<method> <absolute URL>` for a plain HTTP request. It
+/// opens the tunnels and forwards the plain HTTP requests.
 pub struct RecordingProxy {
     targets: Arc<Mutex<Vec<String>>>,
 }
@@ -187,14 +187,14 @@ impl RecordingProxy {
         Self { targets }
     }
 
-    /// The targets of the requests received so far, in order.
+    /// The targets of the first requests on the connections so far, in order.
     pub fn targets(&self) -> Vec<String> {
         self.targets.lock().unwrap().clone()
     }
 }
 
-/// Read the request on a connection to the proxy and record its target. For a tunnel, relay the rest
-/// of the connection to that target.
+/// Read the first request on a connection to the proxy and record its target. Then relay the rest of
+/// the connection to that target.
 async fn proxy_connection(mut client: TcpStream, targets: Arc<Mutex<Vec<String>>>) -> std::io::Result<()> {
     // Read the request head one byte at a time, so that nothing after it is consumed.
     let mut head = Vec::new();
@@ -206,15 +206,29 @@ async fn proxy_connection(mut client: TcpStream, targets: Arc<Mutex<Vec<String>>
         head.push(byte[0]);
     }
     let head = String::from_utf8_lossy(&head).into_owned();
-    let mut parts = head.split(' ');
-    let (method, target) = (parts.next().expect("method"), parts.next().expect("target"));
+    let (request_line, rest) = head.split_once("\r\n").expect("request line");
+    let mut parts = request_line.split(' ');
+    let (method, target, version) = (
+        parts.next().expect("method"),
+        parts.next().expect("target"),
+        parts.next().expect("version"),
+    );
     targets.lock().unwrap().push(format!("{method} {target}"));
-    if method != "CONNECT" {
-        client.write_all(b"HTTP/1.1 501 Not Implemented\r\n\r\n").await?;
-        return Ok(());
-    }
-    let mut upstream = TcpStream::connect(target).await?;
-    client.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").await?;
+
+    let mut upstream = if method == "CONNECT" {
+        let upstream = TcpStream::connect(target).await?;
+        client.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").await?;
+        upstream
+    } else {
+        // Forward the request to its origin, with the request target in origin form.
+        let url = target.strip_prefix("http://").expect("absolute http URL");
+        let (authority, path) = url.split_once('/').unwrap_or((url, ""));
+        let mut upstream = TcpStream::connect(authority).await?;
+        upstream
+            .write_all(format!("{method} /{path} {version}\r\n{rest}").as_bytes())
+            .await?;
+        upstream
+    };
     tokio::io::copy_bidirectional(&mut client, &mut upstream).await?;
     Ok(())
 }

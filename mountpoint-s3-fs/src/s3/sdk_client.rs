@@ -8,17 +8,22 @@
 
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use aws_sdk_s3::config::retry::{RetryConfig, RetryPartition, TokenBucket};
 use aws_sdk_s3::config::timeout::TimeoutConfig;
 use aws_sdk_s3::config::{
-    BehaviorVersion, IdentityCache, Region, RequestChecksumCalculation, ResponseChecksumValidation,
-    SharedCredentialsProvider, SharedHttpClient, StalledStreamProtectionConfig,
+    BehaviorVersion, ConfigBag, HttpClient, IdentityCache, Region, RequestChecksumCalculation,
+    ResponseChecksumValidation, RuntimeComponents, RuntimeComponentsBuilder, SharedCredentialsProvider,
+    SharedHttpClient, StalledStreamProtectionConfig,
 };
 use aws_smithy_http_client::ConnectorBuilder;
 use aws_smithy_http_client::proxy::ProxyConfig;
 use aws_smithy_http_client::tls::{self, TlsContext, TrustStore};
+use aws_smithy_runtime_api::box_error::BoxError;
+use aws_smithy_runtime_api::client::connector_metadata::ConnectorMetadata;
+use aws_smithy_runtime_api::client::http::{HttpConnectorSettings, SharedHttpConnector};
 use mountpoint_s3_client::config::{
     AddressingStyle, Allocator, EndpointConfig, INITIAL_RETRY_BACKOFF, MAX_RETRY_BACKOFF, TlsConfig, Uri,
 };
@@ -56,6 +61,7 @@ pub struct SdkClientConfig {
     max_attempts: Option<NonZeroUsize>,
     retry_quota: bool,
     trust_store_path: Option<PathBuf>,
+    network_interface_names: Vec<String>,
 }
 
 impl SdkClientConfig {
@@ -68,6 +74,7 @@ impl SdkClientConfig {
             max_attempts: None,
             retry_quota: true,
             trust_store_path: None,
+            network_interface_names: Vec::new(),
         }
     }
 
@@ -93,6 +100,17 @@ impl SdkClientConfig {
         self.trust_store_path = tls_config.trust_store_path.clone();
         self
     }
+
+    /// Bind the client's connections to the given network interfaces, with `SO_BINDTODEVICE`. With
+    /// several interfaces, the client sends each request attempt through the next interface, in
+    /// turn. By default, without interfaces, connections follow the host's routes.
+    ///
+    /// Binding to an interface is only supported on Linux. It needs Linux 5.7 or later, or the
+    /// `CAP_NET_RAW` capability. An interface that doesn't exist fails [build_sdk_client].
+    pub fn network_interface_names(mut self, network_interface_names: Vec<String>) -> Self {
+        self.network_interface_names = network_interface_names;
+        self
+    }
 }
 
 /// How long an attempt can go without progress before it fails: the time for which the CRT S3
@@ -113,6 +131,12 @@ pub enum SdkClientError {
     /// The CA bundle in [SdkClientConfig::tls_config] could not be loaded.
     #[error("failed to load the CA bundle for the S3 client")]
     CaBundle(#[source] CaBundleError),
+    /// [SdkClientConfig::network_interface_names] is set on a platform other than Linux.
+    #[error("binding to network interfaces is only supported on Linux")]
+    NetworkInterfacesNotSupported,
+    /// A network interface in [SdkClientConfig::network_interface_names] doesn't exist.
+    #[error("network interface {0} not found")]
+    NetworkInterfaceNotFound(String),
 }
 
 /// Error loading the CA bundle that replaces the default trust store of an HTTPS client for the AWS
@@ -154,7 +178,10 @@ pub enum CaBundleError {
 /// * session authentication for S3 Express One Zone buckets, whatever the value of
 ///   `AWS_S3_DISABLE_EXPRESS_SESSION_AUTH`;
 /// * with a CA bundle in [SdkClientConfig::tls_config], an HTTPS client whose trust store is only the
-///   certificates in the bundle.
+///   certificates in the bundle;
+/// * with [SdkClientConfig::network_interface_names], one HTTPS client per network interface, whose
+///   connections are bound to that interface. The client sends each request attempt through the next
+///   of them, in turn.
 ///
 /// The client's futures need a Tokio runtime to run on. Building the client doesn't need one.
 /// Building it reads the CA bundle, if any, with blocking I/O.
@@ -163,7 +190,9 @@ pub enum CaBundleError {
 ///
 /// Returns [SdkClientError::InvalidEndpoint] if `AWS_ENDPOINT_URL` is used and can't be parsed,
 /// [SdkClientError::EndpointNotUtf8] if the endpoint URL in [EndpointConfig] isn't valid UTF-8,
-/// and [SdkClientError::CaBundle] if the CA bundle can't be read or holds no valid certificates.
+/// [SdkClientError::CaBundle] if the CA bundle can't be read or holds no valid certificates,
+/// [SdkClientError::NetworkInterfacesNotSupported] if network interfaces are set on a platform other
+/// than Linux, and [SdkClientError::NetworkInterfaceNotFound] if one of them doesn't exist.
 pub fn build_sdk_client(config: &SdkClientConfig) -> Result<aws_sdk_s3::Client, SdkClientError> {
     let endpoint_config = &config.endpoint_config;
     // Later behavior versions change the retry behavior (Retry Behavior 2.1) and add read timeouts.
@@ -227,12 +256,43 @@ pub fn build_sdk_client(config: &SdkClientConfig) -> Result<aws_sdk_s3::Client, 
         SdkClientAuth::NoSigning => builder.allow_no_auth(),
     };
 
-    if let Some(ca_bundle_path) = &config.trust_store_path {
-        let tls_context = ca_bundle_tls_context(ca_bundle_path).map_err(SdkClientError::CaBundle)?;
-        builder = builder.http_client(https_client(tls_context, ProxyConfig::from_env()));
+    if let Some(http_client) = http_client(config)? {
+        builder = builder.http_client(http_client);
     }
 
     Ok(aws_sdk_s3::Client::from_conf(builder.build()))
+}
+
+/// The HTTP client for the CA bundle and the network interfaces of `config`. It is `None` if
+/// `config` sets neither, for the SDK's default HTTPS client.
+fn http_client(config: &SdkClientConfig) -> Result<Option<SharedHttpClient>, SdkClientError> {
+    let tls_context = config
+        .trust_store_path
+        .as_deref()
+        .map(ca_bundle_tls_context)
+        .transpose()
+        .map_err(SdkClientError::CaBundle)?;
+    let proxy_config = ProxyConfig::from_env();
+    if config.network_interface_names.is_empty() {
+        return Ok(tls_context.map(|tls_context| https_client(tls_context, proxy_config, None)));
+    }
+    if !cfg!(target_os = "linux") {
+        return Err(SdkClientError::NetworkInterfacesNotSupported);
+    }
+    if let Some(missing) = config
+        .network_interface_names
+        .iter()
+        .find(|interface| nix::net::if_::if_nametoindex(interface.as_str()).is_err())
+    {
+        return Err(SdkClientError::NetworkInterfaceNotFound(missing.clone()));
+    }
+    let tls_context = tls_context.unwrap_or_default();
+    let clients = config
+        .network_interface_names
+        .iter()
+        .map(|interface| https_client(tls_context.clone(), proxy_config.clone(), Some(interface.clone())))
+        .collect();
+    Ok(Some(SharedHttpClient::new(RoundRobinHttpClient::new(clients))))
 }
 
 /// A TLS context whose trust store is only the certificates in the PEM file at `ca_bundle_path`.
@@ -252,8 +312,16 @@ pub(crate) fn ca_bundle_tls_context(ca_bundle_path: &Path) -> Result<TlsContext,
         .map_err(CaBundleError::Tls)
 }
 
-/// An HTTPS client for the AWS SDK for Rust with the given TLS context and proxy configuration.
-pub(crate) fn https_client(tls_context: TlsContext, proxy_config: ProxyConfig) -> SharedHttpClient {
+/// An HTTPS client for the AWS SDK for Rust with the given TLS context and proxy configuration,
+/// whose connections are bound to `interface`, if any.
+///
+/// Only Linux supports binding to an interface: elsewhere, `interface` must be `None`.
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+pub(crate) fn https_client(
+    tls_context: TlsContext,
+    proxy_config: ProxyConfig,
+    interface: Option<String>,
+) -> SharedHttpClient {
     aws_smithy_http_client::Builder::new().build_with_connector_fn(move |settings, runtime_components| {
         let mut builder = ConnectorBuilder::default()
             .tls_provider(tls::Provider::Rustls(tls::rustls_provider::CryptoMode::AwsLc))
@@ -263,8 +331,55 @@ pub(crate) fn https_client(tls_context: TlsContext, proxy_config: ProxyConfig) -
             builder.set_sleep_impl(components.sleep_impl());
         }
         builder.set_proxy_config(Some(proxy_config.clone()));
+        #[cfg(target_os = "linux")]
+        if let Some(interface) = &interface {
+            builder.set_interface(interface);
+        }
         builder.build()
     })
+}
+
+/// An HTTP client that sends each request attempt through the next of its clients, in turn.
+///
+/// The SDK asks its HTTP client for a connector for each attempt. Each of the clients keeps its
+/// connectors, which hold its connection pool.
+#[derive(Debug)]
+struct RoundRobinHttpClient {
+    clients: Vec<SharedHttpClient>,
+    next: AtomicUsize,
+}
+
+impl RoundRobinHttpClient {
+    /// A client over `clients`, which must not be empty.
+    fn new(clients: Vec<SharedHttpClient>) -> Self {
+        Self {
+            clients,
+            next: AtomicUsize::new(0),
+        }
+    }
+}
+
+impl HttpClient for RoundRobinHttpClient {
+    fn http_connector(&self, settings: &HttpConnectorSettings, components: &RuntimeComponents) -> SharedHttpConnector {
+        let index = self.next.fetch_add(1, Ordering::Relaxed) % self.clients.len();
+        self.clients[index].http_connector(settings, components)
+    }
+
+    fn validate_base_client_config(
+        &self,
+        runtime_components: &RuntimeComponentsBuilder,
+        cfg: &ConfigBag,
+    ) -> Result<(), BoxError> {
+        // The SDK's HTTPS clients load the trust store here, when the SDK client is built.
+        for client in &self.clients {
+            client.validate_base_client_config(runtime_components, cfg)?;
+        }
+        Ok(())
+    }
+
+    fn connector_metadata(&self) -> Option<ConnectorMetadata> {
+        self.clients[0].connector_metadata()
+    }
 }
 
 /// Check that a PEM CA bundle holds at least one certificate and that every certificate in it can
@@ -698,6 +813,36 @@ mod tests {
         std::fs::write(&path, contents).unwrap();
         let err = ca_bundle_tls_context(&path).unwrap_err();
         assert!(matches!(err, CaBundleError::Invalid { .. }), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn round_robin_client_sends_each_attempt_through_the_next_client() {
+        let clients = [CapturingHttpClient::default(), CapturingHttpClient::default()];
+        let round_robin = RoundRobinHttpClient::new(clients.iter().map(|c| c.clone().into_shared()).collect());
+        let config = SdkClientConfig::new(EndpointConfig::new("us-east-1"), static_credentials());
+        let client = build_sdk_client(&config).unwrap();
+        let config = client
+            .config()
+            .to_builder()
+            .http_client(SharedHttpClient::new(round_robin));
+        let client = aws_sdk_s3::Client::from_conf(config.build());
+        for expected in [[1, 0], [1, 1], [2, 1], [2, 2]] {
+            client.head_object().bucket(BUCKET).key(KEY).send().await.unwrap();
+            let counts: Vec<usize> = clients.iter().map(|c| c.requests.lock().unwrap().len()).collect();
+            assert_eq!(counts, expected);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn missing_network_interface_fails_client_creation() {
+        let config = SdkClientConfig::new(EndpointConfig::new("us-east-1"), static_credentials())
+            .network_interface_names(vec!["lo".to_owned(), "mp-missing0".to_owned()]);
+        let err = build_sdk_client(&config).unwrap_err();
+        assert!(
+            matches!(&err, SdkClientError::NetworkInterfaceNotFound(name) if name == "mp-missing0"),
+            "{err:?}"
+        );
     }
 }
 

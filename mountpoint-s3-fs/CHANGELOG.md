@@ -27,6 +27,8 @@
 
 * `SdkClientConfig::tls_config` sets a CA bundle that replaces the default trust store of the client built by `build_sdk_client`. `ClientConfig::create_clients` gives the metadata client the CA bundle of `ClientConfig::tls_config`. `SdkClientError::CaBundle` and `SdkCredentialsError::CaBundle` report a CA bundle that can't be loaded, with a `CaBundleError`.
 
+* `SdkClientConfig::network_interface_names` binds the connections of the client built by `build_sdk_client` to network interfaces, on Linux. With several interfaces, the client sends each request attempt through the next one, in turn. `ClientConfig::create_clients` gives the metadata client the interfaces of `ClientConfig::bind`. On other platforms, `build_sdk_client` fails with `SdkClientError::NetworkInterfacesNotSupported` when interfaces are set. An interface that doesn't exist fails `build_sdk_client` with `SdkClientError::NetworkInterfaceNotFound`.
+
 ## v0.12.0 (November 12, 2026)
 
 * Add experimental environment variable `UNSTABLE_MOUNTPOINT_DISABLE_RETRY_QUOTA` to turn off the S3 client's retry quota. ([#2032](https://github.com/awslabs/mountpoint-s3/pull/2032))
