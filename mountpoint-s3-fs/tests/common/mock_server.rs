@@ -114,10 +114,12 @@ pub fn bucket_for(personality: S3Personality) -> &'static str {
     }
 }
 
-/// The credentials that the server accepts.
-const ACCESS_KEY: &str = "mock-akid";
-const SECRET_KEY: &str = "mock-secret";
-const REGION: &str = "us-east-1";
+/// The access key ID that the server accepts.
+pub const ACCESS_KEY: &str = "mock-akid";
+/// The secret access key that the server accepts.
+pub const SECRET_KEY: &str = "mock-secret";
+/// The region of the client configurations that [MockServer] returns.
+pub const REGION: &str = "us-east-1";
 
 /// The longest time that [MockServer::wait_for_no_upload_in_progress] waits for an upload to end.
 const UPLOAD_END_TIMEOUT: Duration = Duration::from_secs(5);
