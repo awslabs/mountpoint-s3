@@ -62,6 +62,21 @@ fn web_identity_env(scenario: Scenario) -> Scenario {
         .env("AWS_ROLE_SESSION_NAME", "session")
 }
 
+/// An IAM Identity Center profile for the role `r`, the token that `aws sso login` cached for it,
+/// and the portal stub.
+fn sso_profile(scenario: Scenario) -> Scenario {
+    scenario
+        .file(
+            CONFIG,
+            "[default]\nsso_session = s\nsso_account_id = 123456789012\nsso_role_name = r\n\n[sso-session s]\nsso_region = us-west-2\nsso_start_url = https://example.awsapps.com/start\n",
+        )
+        .file(
+            SSO_TOKEN_CACHE,
+            r#"{"accessToken": "sso-token", "expiresAt": "2099-01-01T00:00:00Z", "region": "us-west-2", "startUrl": "https://example.awsapps.com/start"}"#,
+        )
+        .sso()
+}
+
 /// The requests for IMDSv2 credentials: the token, then the role and its credentials.
 fn imds_v2() -> Vec<Request> {
     let mut requests = vec![imds_token()];
@@ -163,20 +178,24 @@ fn shared_files() -> Vec<Scenario> {
             .imds(imds("IMDS-1"))
             .expect([signed_with_token("IMDS-1").requests(imds_v2())])
             .sdk_adopted(CHANGELOG, [no_credentials()]),
-        scenario("profile: SSO")
+        sso_profile(scenario("profile: SSO"))
+            .expect([no_credentials()])
+            .sdk_adopted(
+                CHANGELOG,
+                [signed_with_token("SSO-r").requests([sso("r", "sso-token")])],
+            ),
+        sso_profile(scenario("profile: SSO, with a proxy"))
+            .proxy()
+            .expect([no_credentials()])
+            .sdk_adopted(
+                CHANGELOG,
+                [signed_with_token("SSO-r").requests([sso("r", "sso-token")])],
+            ),
+        scenario("profile: login_session")
             .file(
                 CONFIG,
-                "[default]\nsso_session = s\nsso_account_id = 123456789012\nsso_role_name = r\n\n[sso-session s]\nsso_region = us-west-2\nsso_start_url = https://example.awsapps.com/start\n",
+                "[default]\nlogin_session = arn:aws:iam::123456789012:user/u\nregion = us-west-2\n",
             )
-            .file(
-                SSO_TOKEN_CACHE,
-                r#"{"accessToken": "sso-token", "expiresAt": "2099-01-01T00:00:00Z", "region": "us-west-2", "startUrl": "https://example.awsapps.com/start"}"#,
-            )
-            .sso()
-            .expect([no_credentials()])
-            .sdk_adopted(CHANGELOG, [signed_with_token("SSO-r").requests([sso("r", "sso-token")])]),
-        scenario("profile: login_session")
-            .file(CONFIG, "[default]\nlogin_session = arn:aws:iam::123456789012:user/u\nregion = us-west-2\n")
             .expect([no_credentials()]),
         scenario("--profile: profile in the credentials file")
             .file(CREDENTIALS, format!("[named]\n{}", keys("NAMED")))
@@ -245,6 +264,12 @@ fn assume_role_profiles() -> Vec<Scenario> {
             .file(CONFIG, role("source_profile = base\n"))
             .file(CREDENTIALS, format!("[base]\n{}", keys("BASE")))
             .sts()
+            .expect([signed_with_token("ROLE-r1").requests([assume_role("sts.amazonaws.com", "BASE")])]),
+        scenario("role: source_profile, with a proxy")
+            .file(CONFIG, role("source_profile = base\n"))
+            .file(CREDENTIALS, format!("[base]\n{}", keys("BASE")))
+            .sts()
+            .proxy()
             .expect([signed_with_token("ROLE-r1").requests([assume_role("sts.amazonaws.com", "BASE")])]),
         scenario("role: region in the profile")
             .file(CONFIG, role("source_profile = base\nregion = eu-west-1\n"))
@@ -477,6 +502,13 @@ fn web_identity() -> Vec<Scenario> {
             .expect([
                 signed_with_token("ROLE-w1").requests([assume_role_with_web_identity("sts.eu-west-1.amazonaws.com")])
             ]),
+        web_identity_env(scenario("web identity: environment, AWS_REGION, with a proxy"))
+            .env("AWS_REGION", "eu-west-1")
+            .sts()
+            .proxy()
+            .expect([
+                signed_with_token("ROLE-w1").requests([assume_role_with_web_identity("sts.eu-west-1.amazonaws.com")])
+            ]),
         web_identity_env(scenario("web identity: environment, no region"))
             .sts()
             .expect([no_credentials()]),
@@ -617,6 +649,11 @@ fn containers() -> Vec<Scenario> {
             .env("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/creds")
             .ecs("ECS")
             .expect([signed_with_token("ECS").requests([ecs("169.254.170.2", "/creds", None)])]),
+        scenario("ECS: relative URI, with a proxy")
+            .env("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/creds")
+            .ecs("ECS")
+            .proxy()
+            .expect([signed_with_token("ECS").requests([ecs("169.254.170.2", "/creds", None)])]),
         scenario("ECS: full URI")
             .env("AWS_CONTAINER_CREDENTIALS_FULL_URI", "http://127.0.0.1:8080/creds")
             .ecs("ECS")
@@ -632,6 +669,16 @@ fn containers() -> Vec<Scenario> {
             .env("AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE", "{home}/auth-token")
             .ecs("ECS")
             .expect([signed_with_token("ECS").requests([ecs("127.0.0.1:8080", "/creds", Some("file-token"))])]),
+        scenario("ECS: EKS Pod Identity, with a proxy")
+            .file("pod-identity-token", "pod-token")
+            .env(
+                "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+                "http://169.254.170.23/v1/credentials",
+            )
+            .env("AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE", "{home}/pod-identity-token")
+            .ecs("ECS")
+            .proxy()
+            .expect([signed_with_token("ECS").requests([ecs("169.254.170.23", "/v1/credentials", Some("pod-token"))])]),
         scenario("ECS: used before IMDS")
             .env("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/creds")
             .ecs("ECS")
@@ -649,6 +696,10 @@ fn instance_metadata() -> Vec<Scenario> {
     vec![
         scenario("IMDS: IMDSv2")
             .imds(imds("IMDS-1"))
+            .expect([signed_with_token("IMDS-1").requests(imds_v2())]),
+        scenario("IMDS: IMDSv2, with a proxy")
+            .imds(imds("IMDS-1"))
+            .proxy()
             .expect([signed_with_token("IMDS-1").requests(imds_v2())]),
         token_failure("IMDS: token 403, IMDSv1 fallback", TokenResponse::Status(403)),
         token_failure("IMDS: token 404, IMDSv1 fallback", TokenResponse::Status(404)),

@@ -1,5 +1,5 @@
 //! Local stubs for S3, IMDS, ECS, STS and the IAM Identity Center portal, at the addresses the
-//! chains use by default.
+//! chains use by default. A proxy stub stands for a proxy that only forwards requests to S3.
 //!
 //! The suite runs in its own network namespace ([crate::netns]), so the stubs listen on the real
 //! IMDS and ECS addresses, and the STS and SSO host names resolve to a TLS stub that serves both.
@@ -27,8 +27,10 @@ use crate::model::{Expiry, Imds, Request, Setup, TokenResponse};
 pub const S3_ADDR: &str = "127.0.0.1:9000";
 const IMDS_ADDR: &str = "169.254.169.254:80";
 const ECS_HOST_ADDR: &str = "169.254.170.2:80";
+const POD_IDENTITY_ADDR: &str = "169.254.170.23:80";
 const ECS_LOCAL_ADDR: &str = "127.0.0.1:8080";
 const STS_ADDR: &str = "127.0.0.1:443";
+pub const PROXY_ADDR: &str = "127.0.0.1:3128";
 
 /// The host names that resolve to the TLS stub (STS and the IAM Identity Center portal), and that
 /// its certificate covers.
@@ -49,6 +51,9 @@ type Handler = Arc<dyn Fn(Received) -> Pin<Box<dyn Future<Output = Response<Body
 /// A request as received by a stub, with its body read.
 pub struct Received {
     pub method: String,
+    /// The request target. It is `<host>:<port>` for `CONNECT`, an absolute URL for other requests
+    /// to a proxy and the path and query otherwise.
+    pub target: String,
     pub path: String,
     pub query: String,
     pub host: String,
@@ -73,7 +78,7 @@ impl S3Log {
     }
 }
 
-/// The requests received by the IMDS, ECS, STS and IAM Identity Center portal stubs, in order.
+/// The requests received by the IMDS, ECS, STS, IAM Identity Center portal and proxy stubs, in order.
 #[derive(Clone, Default)]
 pub struct CredentialLog(Arc<Mutex<Vec<Request>>>);
 
@@ -133,7 +138,11 @@ pub async fn start(setup: &Setup, pki_dir: &Path) -> Stubs {
     };
 
     if let Some(ecs) = &setup.ecs {
-        for (addr, name) in [(ECS_HOST_ADDR, "169.254.170.2"), (ECS_LOCAL_ADDR, "127.0.0.1:8080")] {
+        for (addr, name) in [
+            (ECS_HOST_ADDR, "169.254.170.2"),
+            (POD_IDENTITY_ADDR, "169.254.170.23"),
+            (ECS_LOCAL_ADDR, "127.0.0.1:8080"),
+        ] {
             serve(addr, None, ecs_handler(name, ecs.key, credentials.clone())).await;
         }
     }
@@ -142,6 +151,15 @@ pub async fn start(setup: &Setup, pki_dir: &Path) -> Stubs {
         let fail = setup.sts.as_ref().and_then(|sts| sts.fail);
         let tls = tls_acceptor(pki_dir);
         serve(STS_ADDR, Some(tls), tls_handler(fail, credentials.clone())).await;
+    }
+
+    if setup.proxy {
+        serve(
+            PROXY_ADDR,
+            None,
+            proxy_handler(s3_handler(s3.clone()), credentials.clone()),
+        )
+        .await;
     }
 
     Stubs { s3, credentials, imds }
@@ -190,6 +208,7 @@ async fn read(request: HttpRequest<Incoming>) -> Received {
     };
     let received = Received {
         method: request.method().to_string(),
+        target: request.uri().to_string(),
         path: request.uri().path().to_string(),
         query: request.uri().query().unwrap_or_default().to_string(),
         host: header("host").unwrap_or_default(),
@@ -327,6 +346,23 @@ fn ecs_handler(name: &'static str, key: &'static str, log: CredentialLog) -> Han
                 ),
             )
         })
+    })
+}
+
+/// The proxy stub. It passes the requests for the S3 stub to `s3`, as a proxy would forward them.
+/// It records and refuses every other request, such as a `CONNECT` or a request for another
+/// endpoint.
+fn proxy_handler(s3: Handler, log: CredentialLog) -> Handler {
+    let s3_url = format!("http://{S3_ADDR}/");
+    Arc::new(move |request| {
+        if request.method != "CONNECT" && request.target.starts_with(&s3_url) {
+            return s3(request);
+        }
+        log.push(Request::Proxy {
+            method: request.method,
+            target: request.target,
+        });
+        Box::pin(async { response(403, "") })
     })
 }
 

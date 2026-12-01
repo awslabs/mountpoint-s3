@@ -69,6 +69,9 @@ pub struct Setup {
     pub sts: Option<Sts>,
     /// The IAM Identity Center portal stub, behind the STS stub's TLS listener.
     pub sso: bool,
+    /// The proxy stub, at [crate::stubs::PROXY_ADDR], which the proxy environment variables point
+    /// to.
+    pub proxy: bool,
 }
 
 /// The instance metadata stub, at 169.254.169.254:80.
@@ -98,7 +101,8 @@ pub enum Expiry {
     Soon,
 }
 
-/// The container credentials stub, at 169.254.170.2:80 and 127.0.0.1:8080.
+/// The container credentials stub, at 169.254.170.2:80 (ECS), 169.254.170.23:80 (EKS Pod Identity)
+/// and 127.0.0.1:8080.
 #[derive(Clone)]
 pub struct Ecs {
     pub key: &'static str,
@@ -177,6 +181,9 @@ pub enum Request {
     },
     /// An IAM Identity Center `GetRoleCredentials` request: the role, and the bearer token.
     Sso { role: String, token: Option<String> },
+    /// A request to the proxy stub other than one for the S3 stub: its method and its target. The
+    /// target is `<host>:<port>` for `CONNECT` and an absolute URL for other methods.
+    Proxy { method: String, target: String },
 }
 
 impl fmt::Display for Request {
@@ -209,6 +216,7 @@ impl fmt::Display for Request {
                 }
                 Ok(())
             }
+            Request::Proxy { method, target } => write!(f, "proxy {method} {target}"),
         }
     }
 }
@@ -259,6 +267,16 @@ impl Scenario {
 
     pub fn sso(mut self) -> Self {
         self.setup.sso = true;
+        self
+    }
+
+    /// Start the proxy stub. Point `HTTPS_PROXY`, `HTTP_PROXY` and their lowercase forms to it.
+    pub fn proxy(mut self) -> Self {
+        self.setup.proxy = true;
+        let url = format!("http://{}", crate::stubs::PROXY_ADDR);
+        for key in ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"] {
+            self.setup.env.push((key, url.clone()));
+        }
         self
     }
 

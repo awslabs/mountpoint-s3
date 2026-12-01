@@ -28,6 +28,9 @@
 //! fallback. It is skipped when `AWS_EC2_METADATA_V1_DISABLED` or the profile's
 //! `ec2_metadata_v1_disabled` is `true`.
 //!
+//! No credential request goes through a proxy: the HTTP client of the credential providers and the
+//! CRT's IMDS provider ignore the proxy environment variables.
+//!
 //! The providers that assume a role (from a profile, or with web identity) send their STS requests
 //! to the region in `AWS_REGION`, `AWS_DEFAULT_REGION` or the selected profile's `region` in the
 //! shared config file, in that order, and to the STS endpoint set in `AWS_ENDPOINT_URL_STS`,
@@ -62,6 +65,7 @@ use aws_runtime::env_config::file::EnvConfigFiles;
 use aws_runtime::env_config::property::PropertiesKey;
 use aws_sdk_s3::config::SharedHttpClient;
 use aws_smithy_http_client::proxy::ProxyConfig;
+use aws_smithy_http_client::tls::TlsContext;
 use aws_types::os_shim_internal::{Env, Fs};
 use mountpoint_s3_client::config::{CredentialsProvider, TlsConfig, imds_credentials_provider};
 use mountpoint_s3_client::error::CrtError;
@@ -173,7 +177,7 @@ pub struct SdkCredentialsSource {
 
 struct SourceInner {
     config: SdkCredentialsConfig,
-    http_client: Option<SharedHttpClient>,
+    http_client: SharedHttpClient,
     sts_regions: StsRegions,
     /// Whether the IMDSv1 fallback of the instance metadata provider is disabled.
     imds_v1_disabled: bool,
@@ -191,13 +195,11 @@ impl SdkCredentialsSource {
         if let SdkCredentialsChain::Profile(name) = &config.chain {
             check_profile_exists(name).await?;
         }
-        let http_client = match &config.trust_store_path {
-            Some(path) => {
-                let tls_context = ca_bundle_tls_context(path).map_err(SdkCredentialsError::CaBundle)?;
-                Some(https_client(tls_context, ProxyConfig::from_env(), None))
-            }
-            None => None,
+        let tls_context = match &config.trust_store_path {
+            Some(path) => ca_bundle_tls_context(path).map_err(SdkCredentialsError::CaBundle)?,
+            None => TlsContext::default(),
         };
+        let http_client = https_client(tls_context, ProxyConfig::disabled(), None);
         let sts_regions = StsRegions::resolve(&config.chain, &Env::real(), &Fs::real()).await;
         let imds_v1_disabled = imds_v1_disabled(config.chain.profile_name()).await;
         Ok(Self {
@@ -247,13 +249,10 @@ impl SourceInner {
     fn provider_config(&self) -> ProviderConfig {
         // STS requests don't use the FIPS or dual-stack endpoints. Unless they are set here, the
         // profile provider reads these settings from the environment and the profile.
-        let provider_config = ProviderConfig::without_region()
+        ProviderConfig::without_region()
             .with_use_fips(Some(false))
-            .with_use_dual_stack(Some(false));
-        match &self.http_client {
-            Some(http_client) => provider_config.with_http_client(http_client.clone()),
-            None => provider_config,
-        }
+            .with_use_dual_stack(Some(false))
+            .with_http_client(self.http_client.clone())
     }
 
     /// The instance metadata provider, created on the first call.
