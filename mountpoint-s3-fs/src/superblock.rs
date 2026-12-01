@@ -805,90 +805,106 @@ impl<OC: MetadataClient + Clone> Metablock for Superblock<OC> {
         write_handle_limiter: Option<&WriteHandleLimiter>,
     ) -> Result<NewHandle, InodeError> {
         let force_revalidate_if_remote = !self.inner.config.cache_config.serve_lookup_from_cache || flags.direct_io();
-        let looked_up_inode = self.getattr_with_inode(ino, force_revalidate_if_remote).await?;
-        match looked_up_inode.inode.kind() {
-            InodeKind::Directory => return Err(InodeError::IsDirectory(looked_up_inode.inode.err())),
-            InodeKind::File => (),
-        }
+        let mut write_slot: Option<WriteHandleSlot> = None;
+        let mut reopened = false;
+        loop {
+            let looked_up_inode = match self.getattr_with_inode(ino, force_revalidate_if_remote).await {
+                Ok(looked_up_inode) => looked_up_inode,
+                // The file was deleted from the bucket or the upload that would have created it
+                // failed. `ESTALE` makes the kernel look up the file again, which lets an open with
+                // `O_CREAT` create it.
+                Err(InodeError::FileDoesNotExist(name, parent)) => return Err(InodeError::StaleFile(name, parent)),
+                Err(err) => return Err(err),
+            };
+            match looked_up_inode.inode.kind() {
+                InodeKind::Directory => return Err(InodeError::IsDirectory(looked_up_inode.inode.err())),
+                InodeKind::File => (),
+            }
 
-        let mode = if flags.contains(OpenFlags::O_RDWR) {
-            if looked_up_inode.write_status == WriteStatus::LocalUnopened
-                || (write_mode.allow_overwrite && flags.contains(OpenFlags::O_TRUNC))
-                || (write_mode.incremental_upload && flags.contains(OpenFlags::O_APPEND))
-            {
-                // If the file is new, or if it was opened in truncate or in append mode,
-                // we know it should be a write handle.
-                debug!("open choosing write handle for O_RDWR");
+            let mode = if flags.contains(OpenFlags::O_RDWR) {
+                if looked_up_inode.write_status == WriteStatus::LocalUnopened
+                    || (write_mode.allow_overwrite && flags.contains(OpenFlags::O_TRUNC))
+                    || (write_mode.incremental_upload && flags.contains(OpenFlags::O_APPEND))
+                {
+                    // If the file is new, or if it was opened in truncate or in append mode,
+                    // we know it should be a write handle.
+                    debug!("open choosing write handle for O_RDWR");
+                    ReadWriteMode::Write
+                } else {
+                    // Otherwise, it should be a read handle.
+                    debug!("open choosing read handle for O_RDWR");
+                    ReadWriteMode::Read
+                }
+            } else if flags.contains(OpenFlags::O_WRONLY) {
                 ReadWriteMode::Write
             } else {
-                // Otherwise, it should be a read handle.
-                debug!("open choosing read handle for O_RDWR");
                 ReadWriteMode::Read
-            }
-        } else if flags.contains(OpenFlags::O_WRONLY) {
-            ReadWriteMode::Write
-        } else {
-            ReadWriteMode::Read
-        };
-
-        if matches!(mode, ReadWriteMode::Read) && !looked_up_inode.stat.is_readable {
-            return Err(InodeError::FlexibleRetrievalObjectNotAccessible(
-                looked_up_inode.inode.err(),
-            ));
-        }
-
-        // Reserve a write-handle slot *before* mutating or locking inode.
-        let write_slot: Option<WriteHandleSlot> = match (&mode, write_handle_limiter) {
-            (ReadWriteMode::Write, Some(limiter)) => {
-                Some(limiter.try_acquire().map_err(InodeError::WriteHandleLimitExceeded)?)
-            }
-            _ => None,
-        };
-
-        let inode = looked_up_inode.inode;
-        let (pending_upload_hook, inode_lookup) = {
-            let mut locked_inode = inode.get_mut_inode_state()?;
-
-            let pending_upload_hook = match mode {
-                ReadWriteMode::Read => self.start_reading(&mut locked_inode, inode.clone(), fh)?,
-                ReadWriteMode::Write => {
-                    let is_truncate = flags.contains(OpenFlags::O_TRUNC);
-                    self.start_writing(&mut locked_inode, inode.clone(), write_mode, is_truncate, fh)?
-                }
             };
 
-            let inode_lookup = Lookup::new(
-                inode.ino(),
-                locked_inode.stat.clone(),
-                inode.kind(),
-                Some(S3Location::new(self.inner.s3_path.clone(), inode.valid_key().clone())),
-            );
+            if matches!(mode, ReadWriteMode::Read) && !looked_up_inode.stat.is_readable {
+                return Err(InodeError::FlexibleRetrievalObjectNotAccessible(
+                    looked_up_inode.inode.err(),
+                ));
+            }
 
-            (pending_upload_hook, inode_lookup)
-        };
+            // Reserve a write-handle slot *before* mutating or locking inode.
+            if let (ReadWriteMode::Write, Some(limiter), None) = (&mode, write_handle_limiter, &write_slot) {
+                write_slot = Some(limiter.try_acquire().map_err(InodeError::WriteHandleLimitExceeded)?);
+            }
 
-        let lookup = if let Some(upload_hook) = pending_upload_hook {
-            if let Some(lookup_after_upload) = upload_hook.wait_for_completion().await? {
-                lookup_after_upload
-            } else {
-                // Return up-to-date lookup.
-                let locked_inode = inode.get_inode_state()?;
-                Lookup::new(
+            let inode = looked_up_inode.inode;
+            let (pending_upload_hook, inode_lookup) = {
+                let mut locked_inode = inode.get_mut_inode_state()?;
+
+                let pending_upload_hook = match mode {
+                    ReadWriteMode::Read => self.start_reading(&mut locked_inode, inode.clone(), fh)?,
+                    ReadWriteMode::Write => {
+                        let is_truncate = flags.contains(OpenFlags::O_TRUNC);
+                        self.start_writing(&mut locked_inode, inode.clone(), write_mode, is_truncate, fh)?
+                    }
+                };
+
+                let inode_lookup = Lookup::new(
                     inode.ino(),
                     locked_inode.stat.clone(),
                     inode.kind(),
                     Some(S3Location::new(self.inner.s3_path.clone(), inode.valid_key().clone())),
-                )
-            }
-        } else {
-            inode_lookup
-        };
+                );
 
-        Ok(NewHandle {
-            lookup,
-            mode,
-            write_slot,
-        })
+                (pending_upload_hook, inode_lookup)
+            };
+
+            let lookup = match pending_upload_hook {
+                None => inode_lookup,
+                Some(upload_hook) => match upload_hook.wait_for_completion().await {
+                    Ok(Some(lookup_after_upload)) => lookup_after_upload,
+                    // The pending upload failed and returned the file to its remote state. Open the
+                    // file once more in that state.
+                    Err(err) if !reopened => {
+                        warn!(?err, ?ino, "pending upload failed");
+                        reopened = true;
+                        continue;
+                    }
+                    Ok(None) => {
+                        // Return up-to-date lookup.
+                        let locked_inode = inode.get_inode_state()?;
+                        Lookup::new(
+                            inode.ino(),
+                            locked_inode.stat.clone(),
+                            inode.kind(),
+                            Some(S3Location::new(self.inner.s3_path.clone(), inode.valid_key().clone())),
+                        )
+                    }
+                    Err(err) => return Err(err),
+                },
+            };
+
+            return Ok(NewHandle {
+                lookup,
+                mode,
+                write_slot,
+            });
+        }
     }
 
     async fn inc_file_size(&self, ino: INodeNo, len: usize) -> Result<usize, InodeError> {
