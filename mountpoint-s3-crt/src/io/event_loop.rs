@@ -100,7 +100,7 @@ unsafe impl Sync for EventLoopGroup {}
 
 impl EventLoopGroup {
     /// Create a new default [EventLoopGroup].
-    /// max_threads: use None for the CRT default
+    /// max_threads: use None for the CRT default (half the processors, at most 96)
     /// on_shutdown will be called when the event loop group shuts down.
     pub fn new_default(
         allocator: &Allocator,
@@ -129,12 +129,15 @@ impl EventLoopGroup {
         // fails, then (and only then), we drop the callback user_data, which is safe since we know
         // the callback won't fire if the event loop group cannot be created.
         let inner = unsafe {
-            aws_event_loop_group_new(allocator.inner.as_ptr(), &event_loop_group_options)
-                .ok_or_last_error()
-                .inspect_err(|_| {
-                    let user_data: Box<ShutdownCallbackUserData> = Box::from_raw(user_data);
-                    std::mem::drop(user_data);
-                })?
+            match loop_count {
+                0 => aws_event_loop_group_new_static_default(allocator.inner.as_ptr(), &shutdown_options),
+                _ => aws_event_loop_group_new(allocator.inner.as_ptr(), &event_loop_group_options),
+            }
+            .ok_or_last_error()
+            .inspect_err(|_| {
+                let user_data: Box<ShutdownCallbackUserData> = Box::from_raw(user_data);
+                std::mem::drop(user_data);
+            })?
         };
 
         Ok(Self { inner })

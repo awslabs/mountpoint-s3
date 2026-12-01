@@ -6,6 +6,7 @@
 
 ### Other changes
 
+* `S3CrtClient` now uses at most 96 event loop threads by default (half the host's vCPUs), unless `S3ClientConfig::event_loop_threads` is set to a non-zero value. ([#2083](https://github.com/awslabs/mountpoint-s3/pull/2083))
 * Add `EndpointConfig::disable_s3express_session_auth`, which makes the client sign requests to directory buckets with its own credentials instead of S3 Express session credentials, so that it sends no CreateSession requests. ([#2048](https://github.com/awslabs/mountpoint-s3/pull/2048))
 * Update to latest CRT dependencies.
 
