@@ -2,6 +2,7 @@
 
 * Add `EndpointConfig::disable_s3express_session_auth`, which makes the client sign requests to directory buckets with its own credentials instead of S3 Express session credentials, so that it sends no CreateSession requests. ([#2048](https://github.com/awslabs/mountpoint-s3/pull/2048))
 * Update to latest CRT dependencies.
+* Fix `S3CrtClient::rename_object` for source keys with non-ASCII characters, a `%` followed by two hexadecimal digits or a space at the start or end. S3 Express One Zone percent-decodes the `x-amz-rename-source` header, which the client now percent-encodes. Such renames used to fail or rename another object. The source key is the plain key, as the destination key is. A source key that the caller percent-encoded is now encoded twice.
 
 ## v0.23.0 (November 12, 2026)
 
