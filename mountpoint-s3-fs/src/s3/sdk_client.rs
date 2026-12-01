@@ -11,10 +11,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use aws_sdk_s3::config::interceptors::BeforeTransmitInterceptorContextMut;
 use aws_sdk_s3::config::retry::{RetryConfig, RetryPartition, TokenBucket};
 use aws_sdk_s3::config::timeout::TimeoutConfig;
 use aws_sdk_s3::config::{
-    BehaviorVersion, ConfigBag, HttpClient, IdentityCache, Region, RequestChecksumCalculation,
+    BehaviorVersion, ConfigBag, HttpClient, IdentityCache, Intercept, Region, RequestChecksumCalculation,
     ResponseChecksumValidation, RuntimeComponents, RuntimeComponentsBuilder, SharedCredentialsProvider,
     SharedHttpClient, StalledStreamProtectionConfig,
 };
@@ -27,6 +28,7 @@ use aws_smithy_runtime_api::client::http::{HttpConnectorSettings, SharedHttpConn
 use mountpoint_s3_client::config::{
     AddressingStyle, Allocator, EndpointConfig, INITIAL_RETRY_BACKOFF, MAX_RETRY_BACKOFF, TlsConfig, Uri,
 };
+use mountpoint_s3_client::user_agent::UserAgent;
 use thiserror::Error;
 
 use self::request_metrics::MetricsInterceptor;
@@ -65,6 +67,7 @@ pub struct SdkClientConfig {
     retry_quota: bool,
     trust_store_path: Option<PathBuf>,
     network_interface_names: Vec<String>,
+    user_agent: UserAgent,
 }
 
 impl SdkClientConfig {
@@ -78,6 +81,7 @@ impl SdkClientConfig {
             retry_quota: true,
             trust_store_path: None,
             network_interface_names: Vec::new(),
+            user_agent: UserAgent::new(None),
         }
     }
 
@@ -112,6 +116,14 @@ impl SdkClientConfig {
     /// `CAP_NET_RAW` capability. An interface that doesn't exist fails [build_sdk_client].
     pub fn network_interface_names(mut self, network_interface_names: Vec<String>) -> Self {
         self.network_interface_names = network_interface_names;
+        self
+    }
+
+    /// Set the user agent that the client sends as the `User-Agent` header of its requests (see
+    /// [build_sdk_client]). Without it, the client sends the user agent of [UserAgent::new] without a
+    /// prefix, as the CRT client does.
+    pub fn user_agent(mut self, user_agent: UserAgent) -> Self {
+        self.user_agent = user_agent;
         self
     }
 }
@@ -186,6 +198,10 @@ pub enum CaBundleError {
 /// * with [SdkClientConfig::network_interface_names], one HTTPS client per network interface, whose
 ///   connections are bound to that interface. The client sends each request attempt through the next
 ///   of them, in turn;
+/// * the user agent of [SdkClientConfig::user_agent] as the only `User-Agent` header of each
+///   request, except the `CreateSession` requests for S3 Express One Zone sessions, which carry the
+///   SDK's own user agent. The SDK's user agent also stays in the `x-amz-user-agent` header of every
+///   request;
 /// * an interceptor that records Mountpoint's S3 request metrics (`s3.request_count`,
 ///   `s3.request_errors`, `s3.request_canceled`, `s3.request_first_byte_latency` and
 ///   `s3.request_total_latency`) for each attempt of its requests, except the `CreateSession`
@@ -218,6 +234,7 @@ pub fn build_sdk_client(config: &SdkClientConfig) -> Result<aws_sdk_s3::Client, 
         .request_checksum_calculation(RequestChecksumCalculation::WhenRequired)
         .response_checksum_validation(ResponseChecksumValidation::WhenRequired)
         .interceptor(MetricsInterceptor)
+        .interceptor(UserAgentHeader(config.user_agent.clone().build()))
         // Fails an attempt whose response body stays below 1 byte per second for the grace period.
         .stalled_stream_protection(
             StalledStreamProtectionConfig::enabled()
@@ -443,6 +460,36 @@ fn endpoint_url(endpoint_config: &EndpointConfig) -> Result<Option<String>, SdkC
         url.push('/');
     }
     Ok(Some(url))
+}
+
+const USER_AGENT: &str = "user-agent";
+
+/// Sets the `User-Agent` header of each request to Mountpoint's user agent.
+///
+/// The SDK adds its own `User-Agent` header just before signing. This interceptor replaces it after
+/// signing, which keeps the signature valid: SigV4 doesn't sign `User-Agent`. The SDK's
+/// `x-amz-user-agent` header, which is signed, stays as it is. A user agent that isn't a valid
+/// header value fails the request.
+#[derive(Debug)]
+struct UserAgentHeader(String);
+
+impl Intercept for UserAgentHeader {
+    fn name(&self) -> &'static str {
+        "UserAgentHeader"
+    }
+
+    fn modify_before_transmit(
+        &self,
+        context: &mut BeforeTransmitInterceptorContextMut<'_>,
+        _runtime_components: &RuntimeComponents,
+        _cfg: &mut ConfigBag,
+    ) -> Result<(), BoxError> {
+        context
+            .request_mut()
+            .headers_mut()
+            .try_insert(USER_AGENT, self.0.clone())?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
