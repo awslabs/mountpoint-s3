@@ -56,6 +56,17 @@ async fn multi_thread_runtime() {
     serve_requests(&server, Handle::current()).await;
 }
 
+/// The clients don't run on a current-thread runtime.
+#[tokio::test]
+async fn current_thread_handle_is_rejected() {
+    let server = MockServer::config().build().await;
+    let error = client_config(&server)
+        .create_clients(pool(), Some(&s3_path(&server)), Handle::current())
+        .await
+        .expect_err("a current-thread runtime should be rejected");
+    assert!(format!("{error:#}").contains("multi-thread Tokio runtime"), "{error:#}");
+}
+
 /// Read an object twice with clients and a file system created with `tokio_handle`: first on the
 /// test's thread, then on another thread that polls the requests with
 /// `futures::executor::block_on`, as the FUSE worker threads do, while the test's thread blocks.
