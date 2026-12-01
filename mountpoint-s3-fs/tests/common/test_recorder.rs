@@ -60,6 +60,14 @@ impl TestRecorder {
         lookup(&self.metrics, name, labels)
     }
 
+    /// Returns every metric recorded so far, with its key.
+    pub fn metrics(&self) -> Vec<(Key, Arc<Metric>)> {
+        self.metrics
+            .iter()
+            .map(|entry| (entry.key().clone(), Arc::clone(entry.value())))
+            .collect()
+    }
+
     /// Get-or-insert the metric for `key`, building it with `make` on first registration.
     fn register_metric(&self, key: &Key, make: impl FnOnce() -> Metric) -> Arc<Metric> {
         self.metrics

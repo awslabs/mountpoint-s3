@@ -451,6 +451,15 @@ impl MockServer {
             .insert_fault_for(target, FaultType::Error(error), skip, occurrence);
     }
 
+    /// Never answer the next request for `operation` in the bucket. The server reads the request,
+    /// then sends no response. [FaultType::WithholdResponseHeaders] lists the operations that
+    /// support it, such as RenameObject. It also says what the server does with their requests.
+    pub fn withhold_response(&self, operation: Operation) {
+        let target = FaultTarget::operation(operation).bucket(self.bucket());
+        self.store()
+            .insert_fault_for(target, FaultType::WithholdResponseHeaders, 0, Occurrence::Once);
+    }
+
     fn store(&self) -> &S3MockServer {
         &self.inner.server
     }
