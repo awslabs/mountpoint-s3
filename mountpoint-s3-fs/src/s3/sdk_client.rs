@@ -29,7 +29,10 @@ use mountpoint_s3_client::config::{
 };
 use thiserror::Error;
 
+use self::request_metrics::MetricsInterceptor;
 use super::credentials::SharedCredentials;
+
+mod request_metrics;
 
 /// How the SDK client authenticates its requests.
 #[derive(Debug, Clone)]
@@ -182,7 +185,11 @@ pub enum CaBundleError {
 ///   certificates in the bundle;
 /// * with [SdkClientConfig::network_interface_names], one HTTPS client per network interface, whose
 ///   connections are bound to that interface. The client sends each request attempt through the next
-///   of them, in turn.
+///   of them, in turn;
+/// * an interceptor that records Mountpoint's S3 request metrics (`s3.request_count`,
+///   `s3.request_errors`, `s3.request_canceled`, `s3.request_first_byte_latency` and
+///   `s3.request_total_latency`) for each attempt of its requests, except the `CreateSession`
+///   requests for S3 Express One Zone sessions, which record none.
 ///
 /// The client's futures need a Tokio runtime to run on. Building the client doesn't need one.
 /// Building it reads the CA bundle, if any, with blocking I/O.
@@ -210,6 +217,7 @@ pub fn build_sdk_client(config: &SdkClientConfig) -> Result<aws_sdk_s3::Client, 
         .force_path_style(endpoint_config.get_addressing_style() == AddressingStyle::Path)
         .request_checksum_calculation(RequestChecksumCalculation::WhenRequired)
         .response_checksum_validation(ResponseChecksumValidation::WhenRequired)
+        .interceptor(MetricsInterceptor)
         // Fails an attempt whose response body stays below 1 byte per second for the grace period.
         .stalled_stream_protection(
             StalledStreamProtectionConfig::enabled()
