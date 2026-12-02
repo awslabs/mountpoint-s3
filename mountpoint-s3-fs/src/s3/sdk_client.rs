@@ -151,7 +151,8 @@ pub enum CaBundleError {
         #[source]
         source: std::io::Error,
     },
-    /// The CA bundle holds no certificates, or a certificate that can't be a trust anchor.
+    /// The CA bundle holds no certificates or a certificate that the HTTPS client can't read or use
+    /// as a trust anchor.
     #[error("invalid CA bundle {path:?}: {reason}")]
     Invalid { path: PathBuf, reason: String },
     /// The TLS configuration could not be built from the CA bundle.
@@ -382,16 +383,26 @@ impl HttpClient for RoundRobinHttpClient {
     }
 }
 
-/// Check that a PEM CA bundle holds at least one certificate and that every certificate in it can
-/// be a trust anchor. The HTTPS client panics on a bundle that it can't parse.
+/// Check that a PEM CA bundle holds at least one certificate, that the HTTPS client reads every
+/// certificate in it and that each can be a trust anchor. The HTTPS client panics on a bundle that
+/// it can't parse. It skips without an error a certificate whose `-----BEGIN CERTIFICATE-----`
+/// doesn't start a line.
 fn check_ca_bundle(pem: &[u8]) -> Result<(), String> {
     use rustls::pki_types::CertificateDer;
     use rustls::pki_types::pem::PemObject as _;
 
+    const BEGIN: &[u8] = b"-----BEGIN CERTIFICATE-----";
     let mut roots = rustls::RootCertStore::empty();
     for certificate in CertificateDer::pem_slice_iter(pem) {
         let certificate = certificate.map_err(|e| e.to_string())?;
         roots.add(certificate).map_err(|e| e.to_string())?;
+    }
+    let found = pem.windows(BEGIN.len()).filter(|window| *window == BEGIN).count();
+    if roots.len() < found {
+        return Err(format!(
+            "only {} of its {found} certificates could be read: check that each \"-----BEGIN CERTIFICATE-----\" is at the start of a line",
+            roots.len()
+        ));
     }
     if roots.is_empty() {
         return Err("no certificates found".to_owned());
@@ -813,6 +824,28 @@ mod tests {
         std::fs::write(&path, contents).unwrap();
         let err = ca_bundle_tls_context(&path).unwrap_err();
         assert!(matches!(err, CaBundleError::Invalid { .. }), "{err:?}");
+    }
+
+    /// A bundle of two certificates, the second after `separator` and with each of its lines after
+    /// `indent`.
+    #[test_case("\n", "" => true; "on their own lines")]
+    #[test_case("", "" => false; "joined without a newline")]
+    #[test_case("\n", "  " => false; "indented")]
+    fn ca_bundle_needs_each_certificate_at_the_start_of_a_line(separator: &str, indent: &str) -> bool {
+        let first = ca_certificate_pem();
+        let second: String = ca_certificate_pem()
+            .lines()
+            .map(|line| format!("{indent}{line}\n"))
+            .collect();
+        let bundle = format!("{}{separator}{second}", first.trim_end());
+        check_ca_bundle(bundle.as_bytes()).is_ok()
+    }
+
+    /// The PEM certificate of a new certificate authority.
+    fn ca_certificate_pem() -> String {
+        let mut params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        params.self_signed(&rcgen::KeyPair::generate().unwrap()).unwrap().pem()
     }
 
     #[tokio::test]
