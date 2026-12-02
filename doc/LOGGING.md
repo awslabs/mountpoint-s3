@@ -36,9 +36,11 @@ no effect on messages sent to the standard output. If no output is desired, cons
 By default, Mountpoint logs INFO level and higher severity events (WARN level and higher up to version 1.20). For reporting issues or debugging application problems, it can be helpful to increase this verbosity.
 You can enable more verbose logging with the `--debug` command-line argument. We recommend logging to a file (the `-l, --log-directory` argument above) when using this option.
 
+Mountpoint logs each failed HeadObject, ListObjectsV2, DeleteObject and RenameObject request at WARN level (DEBUG for HTTP 404), with its HTTP status, S3 error code and request IDs. With `--debug`, it also logs when each of these requests starts, finishes or is canceled, and each attempt that fails and is retried. These logs use the log subject `mountpoint_s3_fs::s3::request`.
+
 ### Advanced logging verbosity options
 
-To enable more verbose logging for the AWS Common Runtime that Mountpoint uses to communicate with S3, use the `--debug-crt` command-line argument. These logs are very verbose, and should be combined with the `-l, --log-directory` and `--debug` arguments described above.
+To enable more verbose logging for the libraries that Mountpoint uses to communicate with S3, use the `--debug-s3-client` command-line argument (also accepted as `--debug-crt`). It enables the debug logs of the AWS Common Runtime, of the AWS SDK for Rust and the HTTP and TLS libraries it uses, and of Mountpoint's other dependencies. Without it, these libraries log only warnings. These logs are very verbose, and should be combined with the `-l, --log-directory` and `--debug` arguments described above.
 
 For finer-grained control over log verbosity, Mountpoint uses the `MOUNTPOINT_LOG` environment variable, which overrides the verbosity options above. The `MOUNTPOINT_LOG` environment variable uses the [`tracing-subscriber` directive syntax](https://docs.rs/tracing-subscriber/0.3.17/tracing_subscriber/filter/struct.EnvFilter.html), and can be used to control log verbosity on a per-subject basis. For example, setting `MOUNTPOINT_LOG` to `trace` enables all trace-level logs, while `trace,awscrt=warn` enables trace-level logs for all log subjects except `awscrt`, which has only warning-level logging enabled.
 
@@ -53,10 +55,10 @@ For finer-grained control over log verbosity, Mountpoint uses the `MOUNTPOINT_LO
 Mountpoint allows changing logging verbosity dynamically at runtime using `SIGUSR2` POSIX signal, e.g., `kill -USR2 <mount-s3-pid>`.
 
 Mountpoint toggles between the following verbosity levels each time it receives a `SIGUSR2` signal:
-  1. Default logging verbosity (i.e., the one configured using `--debug`, `--debug-crt`, or `MOUNTPOINT_LOG` environment variable)
-  2. Debug logging for all except CRT (i.e., `debug,awscrt=off`)
+  1. Default logging verbosity (i.e., the one configured using `--debug`, `--debug-s3-client`, or `MOUNTPOINT_LOG` environment variable)
+  2. Debug logging for Mountpoint (i.e., `warn,mountpoint_s3=debug,awscrt=off`)
   3. Debug logging for all (i.e., `debug,awscrt=debug`)
-  4. Trace logging for all except CRT (i.e., `trace,awscrt=off`)
+  4. Trace logging for Mountpoint (i.e., `warn,mountpoint_s3=trace,awscrt=off`)
   5. Trace logging for all (i.e., `trace,awscrt=trace`)
 
 Note that increasing logging verbosity might affect runtime performance and cause more more log entries to be generated. Caution must be taken before using this feature in a production workload.
