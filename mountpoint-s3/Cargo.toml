@@ -21,7 +21,7 @@ serde = "1.0.228"
 serde_json = "1.0.150"
 tikv-jemalloc-sys = { version = "0.7.0", default-features = false }
 tikv-jemallocator = "0.7.0"
-tokio = { version = "1.54.1", features = ["rt-multi-thread"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "time", "net"] }
 tracing = "0.1.44"
 
 [dev-dependencies]
