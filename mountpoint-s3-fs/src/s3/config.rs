@@ -584,6 +584,24 @@ mod tests {
             .build()
     }
 
+    #[tokio::test]
+    async fn current_thread_runtime_fails_client_creation() {
+        let config = test_client_config(AuthConfig::NoSigning);
+        let Err(err) = config.create_clients(test_pool(), None, Handle::current()).await else {
+            panic!("a current-thread runtime should be rejected");
+        };
+        assert!(format!("{err:#}").contains("multi-thread Tokio runtime"), "{err:#}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn multi_thread_runtime_creates_the_clients() {
+        let config = test_client_config(AuthConfig::NoSigning);
+        config
+            .create_clients(test_pool(), None, Handle::current())
+            .await
+            .expect("a multi-thread runtime should be accepted");
+    }
+
     rusty_fork_test! {
         #[test]
         fn missing_profile_fails_client_creation() {
