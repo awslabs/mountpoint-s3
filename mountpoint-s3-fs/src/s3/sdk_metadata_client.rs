@@ -24,6 +24,7 @@ use time::format_description::well_known::Rfc2822;
 use tokio::runtime::Handle;
 
 use crate::superblock::{HeadInfo, ListPage, ListedObject, MetadataClient, MetadataError, MetadataErrorKind};
+use crate::sync::Arc;
 
 const HEAD_OBJECT: &str = "HeadObject";
 const LIST_OBJECTS: &str = "ListObjectsV2";
@@ -47,7 +48,7 @@ pub struct SdkMetadataClient {
     /// The requester-pays setting of each request, if any.
     request_payer: Option<RequestPayer>,
     /// The expected bucket owner of each request, if any.
-    bucket_owner: Option<String>,
+    bucket_owner: Option<Arc<str>>,
 }
 
 impl SdkMetadataClient {
@@ -70,7 +71,7 @@ impl SdkMetadataClient {
 
     /// Set the expected bucket owner (`x-amz-expected-bucket-owner`) of every request.
     pub fn bucket_owner(mut self, bucket_owner: &str) -> Self {
-        self.bucket_owner = Some(bucket_owner.to_owned());
+        self.bucket_owner = Some(Arc::from(bucket_owner));
         self
     }
 
@@ -95,7 +96,7 @@ impl MetadataClient for SdkMetadataClient {
             .bucket(bucket)
             .key(key)
             .set_request_payer(self.request_payer.clone())
-            .set_expected_bucket_owner(self.bucket_owner.clone());
+            .set_expected_bucket_owner(self.bucket_owner.as_deref().map(str::to_owned));
         self.run(async move {
             let output = request
                 .send()
@@ -141,7 +142,7 @@ impl MetadataClient for SdkMetadataClient {
             .prefix(prefix)
             .optional_object_attributes(OptionalObjectAttributes::RestoreStatus)
             .set_request_payer(self.request_payer.clone())
-            .set_expected_bucket_owner(self.bucket_owner.clone());
+            .set_expected_bucket_owner(self.bucket_owner.as_deref().map(str::to_owned));
         self.run(async move {
             let output = request
                 .send()
@@ -180,7 +181,7 @@ impl MetadataClient for SdkMetadataClient {
             .bucket(bucket)
             .key(key)
             .set_request_payer(self.request_payer.clone())
-            .set_expected_bucket_owner(self.bucket_owner.clone());
+            .set_expected_bucket_owner(self.bucket_owner.as_deref().map(str::to_owned));
         self.run(async move {
             request
                 .send()
@@ -226,7 +227,7 @@ impl MetadataClient for SdkMetadataClient {
 /// Adds the expected bucket owner to RenameObject requests: the SDK doesn't model it there, but S3
 /// Express One Zone checks it. A value that isn't a valid header value fails the request.
 #[derive(Debug)]
-struct ExpectedBucketOwner(String);
+struct ExpectedBucketOwner(Arc<str>);
 
 impl Intercept for ExpectedBucketOwner {
     fn name(&self) -> &'static str {
@@ -242,7 +243,7 @@ impl Intercept for ExpectedBucketOwner {
         context
             .request_mut()
             .headers_mut()
-            .try_insert("x-amz-expected-bucket-owner", self.0.clone())?;
+            .try_insert("x-amz-expected-bucket-owner", self.0.to_string())?;
         Ok(())
     }
 }
