@@ -302,10 +302,9 @@ Your application can achieve at least 3,500 PUT/COPY/POST/DELETE or 5,500 GET/HE
 You can reduce the impact of throttling errors by distributing objects across multiple prefixes in your bucket.
 
 By default, Mountpoint retries a throttled request up to a total of 10 attempts, with jittered exponential backoff between attempts.
-To avoid adding load while S3 is throttling, Mountpoint also keeps a retry quota for each mount.
-All requests share it, and it refills as requests succeed.
-If S3 keeps throttling and the quota runs out, Mountpoint returns the error to your application (usually `EIO`) without retrying.
-`AWS_MAX_ATTEMPTS` changes the number of attempts per request, but not the retry quota.
+To avoid adding load while S3 is throttling, Mountpoint also keeps retry quotas, which refill as requests succeed.
+If S3 keeps throttling and a quota runs out, Mountpoint returns the error to your application (usually `EIO`) without retrying.
+`AWS_MAX_ATTEMPTS` changes the number of attempts per request, but not the retry quotas.
 This is the AWS SDKs' [standard retry mode](https://docs.aws.amazon.com/sdkref/latest/guide/feature-retry-behavior.html).
 
 If your application retries after an error, use exponential backoff with full jitter that spreads retries over tens of seconds, for example starting at 1 second and doubling up to 20 seconds between attempts.

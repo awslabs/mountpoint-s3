@@ -6,11 +6,18 @@
 //! shared configuration (`aws_config::load_defaults`), which would read the region, endpoint and
 //! other settings from the SDK's own environment variables and profile files.
 
+use std::num::NonZeroUsize;
+use std::time::Duration;
+
+use aws_sdk_s3::config::retry::{RetryConfig, RetryPartition, TokenBucket};
+use aws_sdk_s3::config::timeout::TimeoutConfig;
 use aws_sdk_s3::config::{
     BehaviorVersion, IdentityCache, Region, RequestChecksumCalculation, ResponseChecksumValidation,
     SharedCredentialsProvider, StalledStreamProtectionConfig,
 };
-use mountpoint_s3_client::config::{AddressingStyle, Allocator, EndpointConfig, Uri};
+use mountpoint_s3_client::config::{
+    AddressingStyle, Allocator, EndpointConfig, INITIAL_RETRY_BACKOFF, MAX_RETRY_BACKOFF, Uri,
+};
 use thiserror::Error;
 
 use super::credentials::SharedCredentials;
@@ -42,15 +49,44 @@ pub enum SdkClientAuth {
 pub struct SdkClientConfig {
     endpoint_config: EndpointConfig,
     auth: SdkClientAuth,
+    max_attempts: Option<NonZeroUsize>,
+    retry_quota: bool,
 }
 
 impl SdkClientConfig {
     /// Create a configuration for clients that resolve endpoints from `endpoint_config` and
     /// authenticate requests with `auth`.
     pub fn new(endpoint_config: EndpointConfig, auth: SdkClientAuth) -> Self {
-        Self { endpoint_config, auth }
+        Self {
+            endpoint_config,
+            auth,
+            max_attempts: None,
+            retry_quota: true,
+        }
+    }
+
+    /// Set the maximum number of attempts for each request. Without it, the SDK's standard retry
+    /// strategy makes up to 3 attempts.
+    pub fn max_attempts(mut self, max_attempts: NonZeroUsize) -> Self {
+        self.max_attempts = Some(max_attempts);
+        self
+    }
+
+    /// Set whether retries are limited by the standard retry strategy's
+    /// [retry quota](https://docs.aws.amazon.com/sdkref/latest/guide/feature-retry-behavior.html#retry-quota-token-bucket)
+    /// (the default). Without it, failed requests are retried up to the maximum number of attempts,
+    /// even while S3 keeps failing requests.
+    pub fn retry_quota(mut self, retry_quota: bool) -> Self {
+        self.retry_quota = retry_quota;
+        self
     }
 }
+
+/// How long an attempt can go without progress before it fails: the time for which the CRT S3
+/// client lets a connection's throughput stay below 1 byte per second before it closes the
+/// connection and retries the request (`s_default_throughput_failure_interval_seconds` in
+/// aws-c-s3's `s3_client.c`, which Mountpoint's CRT client doesn't override).
+const STALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Errors returned by [build_sdk_client].
 #[derive(Debug, Error)]
@@ -71,8 +107,14 @@ pub enum SdkClientError {
 ///
 /// The client also sets:
 /// * a pinned [BehaviorVersion], so that SDK upgrades don't change its defaults silently;
+/// * the SDK's standard retries, with the CRT client's backoff ([INITIAL_RETRY_BACKOFF] and
+///   [MAX_RETRY_BACKOFF]), the configured maximum number of attempts and, unless it is turned off,
+///   the retry quota;
+/// * a 30 s read timeout and stalled-stream protection with a 30 s grace period, like the CRT
+///   client's check that a connection's throughput doesn't stay below 1 byte per second for 30 s.
+///   An attempt that gets no response headers within 30 s fails and is retried, as does one whose
+///   response body stays below 1 byte per second for 30 s;
 /// * request checksums and response checksum validation only when an operation requires them;
-/// * no stalled-stream protection;
 /// * session authentication for S3 Express One Zone buckets, whatever the value of
 ///   `AWS_S3_DISABLE_EXPRESS_SESSION_AUTH`.
 ///
@@ -98,13 +140,37 @@ pub fn build_sdk_client(config: &SdkClientConfig) -> Result<aws_sdk_s3::Client, 
         .force_path_style(endpoint_config.get_addressing_style() == AddressingStyle::Path)
         .request_checksum_calculation(RequestChecksumCalculation::WhenRequired)
         .response_checksum_validation(ResponseChecksumValidation::WhenRequired)
-        .stalled_stream_protection(StalledStreamProtectionConfig::disabled())
+        // Fails an attempt whose response body stays below 1 byte per second for the grace period.
+        .stalled_stream_protection(
+            StalledStreamProtectionConfig::enabled()
+                .grace_period(STALL_TIMEOUT)
+                .build(),
+        )
+        // Bounds the time from dispatching an attempt, connecting included, to receiving its response
+        // headers. The SDK merges this configuration with its default one, which only sets a connect
+        // timeout.
+        .timeout_config(TimeoutConfig::builder().read_timeout(STALL_TIMEOUT).build())
         // When unset, the SDK reads `AWS_S3_DISABLE_EXPRESS_SESSION_AUTH` from the environment.
         // Requests to S3 Express One Zone buckets are always signed with session credentials.
         .disable_s3_express_session_auth(false);
 
     if let Some(endpoint_url) = endpoint_url(endpoint_config)? {
         builder = builder.endpoint_url(endpoint_url);
+    }
+
+    let mut retry_config = RetryConfig::standard()
+        .with_initial_backoff(INITIAL_RETRY_BACKOFF)
+        .with_max_backoff(MAX_RETRY_BACKOFF);
+    if let Some(max_attempts) = config.max_attempts {
+        retry_config = retry_config.with_max_attempts(u32::try_from(max_attempts.get()).unwrap_or(u32::MAX));
+    }
+    builder = builder.retry_config(retry_config);
+    if !config.retry_quota {
+        // A partition of the client's own, whose token bucket allows every retry. Without one, the
+        // client takes its retries from the token bucket that the S3 clients of the process share
+        // for its region.
+        let partition = RetryPartition::custom("no-retry-quota").token_bucket(TokenBucket::unlimited());
+        builder = builder.retry_partition(partition.build());
     }
 
     builder = match &config.auth {
@@ -541,6 +607,7 @@ mod shared_credentials_tests {
     use tokio::runtime::Handle;
 
     use super::*;
+    use crate::s3::sdk_metadata_client::SdkMetadataClient;
 
     const BUCKET: &str = "amzn-s3-demo-bucket";
     const EXPRESS_BUCKET: &str = "amzn-s3-demo-bucket--usw2-az1--x-s3";
@@ -790,6 +857,37 @@ mod shared_credentials_tests {
             }
         }
         futures::join!(sdk_head(&sdk_client, BUCKET), crt_head(&crt_client, BUCKET));
+        assert_eq!(server.new_signing_keys().await, [access_key_id(2)]);
+        assert_eq!(source.fetches(), 2);
+    }
+
+    /// A mount's metadata requests, sent by an [SdkMetadataClient] on the shared runtime, and its
+    /// data requests, sent by the CRT client, sign with the same credentials and switch to new
+    /// credentials together.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_metadata_and_data_requests_switch_credentials_together() {
+        use crate::superblock::MetadataClient as _;
+
+        let source = CountingSource::default();
+        let credentials = source.shared_credentials();
+        let server = SigningServer::start().await;
+        let sdk_auth = SdkClientAuth::SharedCredentials(credentials.clone());
+        let (sdk_client, crt_client) = clients(&server, "us-east-1", &credentials, sdk_auth);
+        let metadata_client = SdkMetadataClient::new(sdk_client, Handle::current());
+        let metadata_requests = || async {
+            let _ = metadata_client.head_object(BUCKET, KEY).await;
+            let _ = metadata_client.list_objects(BUCKET, None, "/", 1000, "").await;
+        };
+
+        metadata_requests().await;
+        assert_eq!(server.new_signing_keys().await, [access_key_id(1)]);
+        crt_head(&crt_client, BUCKET).await;
+        assert_eq!(server.new_signing_keys().await, [access_key_id(1)]);
+
+        wait_for_refresh(source.first_expiration()).await;
+        metadata_requests().await;
+        assert_eq!(server.new_signing_keys().await, [access_key_id(2)]);
+        crt_head(&crt_client, BUCKET).await;
         assert_eq!(server.new_signing_keys().await, [access_key_id(2)]);
         assert_eq!(source.fetches(), 2);
     }

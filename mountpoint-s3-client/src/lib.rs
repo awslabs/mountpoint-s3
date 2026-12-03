@@ -72,8 +72,9 @@ pub use s3_crt_client::{
 pub mod config {
     pub use super::endpoint_config::{AddressingStyle, EndpointConfig, SigningAlgorithm, Uri};
     pub use super::s3_crt_client::{
-        CredentialsProvider, CredentialsProviderStaticOptions, EventLoopGroup, S3ClientAuthConfig, S3ClientConfig,
-        TlsConfig, TlsConfigValidationError, imds_credentials_provider,
+        CredentialsProvider, CredentialsProviderStaticOptions, EventLoopGroup, INITIAL_RETRY_BACKOFF,
+        MAX_RETRY_BACKOFF, S3ClientAuthConfig, S3ClientConfig, TlsConfig, TlsConfigValidationError,
+        imds_credentials_provider,
     };
 
     pub use mountpoint_s3_crt::auth::credentials::{

@@ -55,7 +55,7 @@ s3_tests = ["mountpoint-s3-fs/s3_tests"]
 fuse_tests = ["mountpoint-s3-fs/fuse_tests"]
 s3express_tests = ["mountpoint-s3-fs/s3express_tests"]
 # Other feature flags
-mock = ["mountpoint-s3-client/mock", "futures/thread-pool", "tracing/log"]
+mock = ["mountpoint-s3-client/mock", "mountpoint-s3-fs/mock", "futures/thread-pool", "tracing/log"]
 
 [[bin]]
 name = "mount-s3"

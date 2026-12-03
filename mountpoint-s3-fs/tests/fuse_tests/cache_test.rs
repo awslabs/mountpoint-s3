@@ -15,7 +15,7 @@ use crate::common::fuse::{self, TestSessionConfig};
 use {
     crate::common::fuse::s3_session::create_crt_client,
     crate::common::fuse::{MountedSession, create_fuse_session},
-    crate::common::s3::{get_test_prefix, get_test_s3_path},
+    crate::common::s3::{get_sdk_client_auth_for, get_test_metadata_client, get_test_prefix, get_test_s3_path},
     mountpoint_s3_client::S3CrtClient,
     mountpoint_s3_fs::Runtime,
     mountpoint_s3_fs::data_cache::DataCache,
@@ -494,9 +494,10 @@ where
     let mount_point = tempfile::tempdir().unwrap();
     let runtime = Runtime::new(client.event_loop_group());
     let prefetcher_builder = Prefetcher::caching_builder(cache, client.clone());
+    let metadata_client = get_test_metadata_client(get_sdk_client_auth_for(&Default::default(), None));
     create_fuse_session(
-        client.clone(),
         client,
+        metadata_client,
         prefetcher_builder,
         pool,
         runtime,

@@ -9,7 +9,7 @@ use std::env;
 
 pub use cli::CliArgs;
 pub use fstab::FsTabCliArgs;
-pub use run::{create_s3_client, run};
+pub use run::{MountClients, create_s3_client, run};
 
 pub fn parse_cli_args(log_fstab: bool) -> CliArgs {
     let is_fstab = env::args_os().len() == 5 && env::args_os().nth(3).as_deref() == Some("-o".as_ref());

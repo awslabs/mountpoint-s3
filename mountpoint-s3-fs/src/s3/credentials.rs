@@ -19,7 +19,7 @@
 //! before they expire, or every 15 minutes if they don't expire, with one fetch from the chain per
 //! refresh. The CRT client reads the cache through [SharedCredentials::auth_config], and an SDK
 //! client through [SdkClientAuth::SharedCredentials](super::sdk_client::SdkClientAuth::SharedCredentials).
-//! Mountpoint's client factory, [ClientConfig::create_client](super::config::ClientConfig::create_client),
+//! Mountpoint's client factory, [ClientConfig::create_clients](super::config::ClientConfig::create_clients),
 //! uses them for [AuthConfig::Default](super::config::AuthConfig::Default) and
 //! [AuthConfig::Profile](super::config::AuthConfig::Profile).
 //!

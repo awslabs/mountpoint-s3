@@ -14,6 +14,12 @@
 * `ClientConfig::auth_config` is an `AuthConfig` (`Default`, `Profile` or `NoSigning`) in place of an `S3ClientAuthConfig`: it no longer takes a CRT credentials provider. For `Default` and `Profile`, `ClientConfig::create_client` uses `SharedCredentials` over an `SdkCredentialsSource` in place of the CRT's default and profile chains.
 * `ClientConfig::create_client` is async, and takes a `tokio::runtime::Handle` to a multi-thread runtime with the I/O and time drivers enabled, which the caller keeps running for as long as the client exists, for the client's Tokio-based components.
 
+* The client built by `build_sdk_client` retries failed requests with the CRT client's backoff, `INITIAL_RETRY_BACKOFF` and `MAX_RETRY_BACKOFF` in `mountpoint_s3_client::config`. `SdkClientConfig::max_attempts` sets its maximum number of attempts for each request. `SdkClientConfig::retry_quota(false)` turns off its retry quota.
+* The client built by `build_sdk_client` has a 30 s read timeout and stalled-stream protection with a 30 s grace period. A request attempt that gets no response headers within 30 s fails and is retried, as does one whose response body stays below 1 byte per second for 30 s.
+* `ClientConfig::create_client` is replaced by `ClientConfig::create_clients`, which returns `S3Clients`: the CRT client, and an `SdkMetadataClient` for the superblock that signs with the same credentials and sends the same requester-pays and expected-bucket-owner settings.
+* `ClientConfig::create_clients` gives both clients the same number of attempts, `AWS_MAX_ATTEMPTS` or 10. `UNSTABLE_MOUNTPOINT_DISABLE_RETRY_QUOTA` turns off the retry quota of both.
+* Add `s3::sdk_metadata_client::SdkMetadataClient`, a `MetadataClient` that sends the superblock's requests with an S3 client from the AWS SDK for Rust, on a Tokio runtime given as a `tokio::runtime::Handle`. Dropping a request's future cancels the request.
+
 ## v0.12.0 (November 12, 2026)
 
 * Add experimental environment variable `UNSTABLE_MOUNTPOINT_DISABLE_RETRY_QUOTA` to turn off the S3 client's retry quota. ([#2032](https://github.com/awslabs/mountpoint-s3/pull/2032))

@@ -6,6 +6,8 @@
 * Add `CredentialsProvider::get_credentials`, which queries a provider for `Credentials`, and `Credentials`, which can be created from `CredentialsOptions` with `Credentials::new`, exposes its keys, session token and expiration, and can be cloned.
 * Add `CredentialsProvider::new_imds`, the instance metadata (IMDS) credentials provider, which falls back to IMDSv1 when the IMDSv2 token request fails for any reason but an invalid request (400), unless `CredentialsProviderImdsOptions::ec2_metadata_v1_disabled` is set, and sends its requests through the proxy in `HTTP_PROXY` unless `NO_PROXY` covers the IMDS address.
 
+* Add `RetryConfig::max_backoff`, the largest delay before a retry, in whole seconds. Code that builds a `RetryConfig` must set it (`Duration::ZERO` selects the S3 client's default of 20 s).
+
 ## v0.17.0 (November 12, 2026)
 
 * Add `checksums::crc32c::combine`, which combines the CRC32C checksums of two consecutive blocks of data using the CRT's `aws_checksums_crc32c_combine`. ([#2019](https://github.com/awslabs/mountpoint-s3/pull/2019))
