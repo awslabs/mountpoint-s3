@@ -33,9 +33,10 @@ const RENAME_OBJECT: &str = "RenameObject";
 /// A [MetadataClient] that sends the superblock's requests with an S3 client from the AWS SDK for
 /// Rust (see [build_sdk_client](super::sdk_client::build_sdk_client)).
 ///
-/// Each request's future enters the client's Tokio runtime while it is polled and when it is
-/// dropped, so it can be polled and dropped anywhere, inside or outside a runtime. Dropping the
-/// future cancels the request.
+/// The SDK client's futures must be polled and dropped inside a Tokio runtime. This client's
+/// futures enter the client's runtime while they are polled and when they are dropped, so they can
+/// be polled and dropped anywhere, inside or outside a runtime. Dropping a request's future cancels
+/// the request.
 #[derive(Debug, Clone)]
 pub struct SdkMetadataClient {
     /// Sends the requests.
@@ -200,7 +201,6 @@ impl MetadataClient for SdkMetadataClient {
         // No requester-pays setting: the SDK doesn't model it for RenameObject, and directory buckets,
         // the only buckets that support RenameObject, don't support Requester Pays (see
         // https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-express-differences.html#s3-express-differences-unsupported-features).
-        // The SDK fills in a client token (`x-amz-client-token`) for each request, kept across retries.
         let mut request = self
             .client
             .rename_object()
