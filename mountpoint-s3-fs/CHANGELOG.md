@@ -23,6 +23,8 @@
 * The errors of `SdkMetadataClient` for S3 error responses report the request id and extended request id of the response.
 * `ErrorMetadata` and the event log's `Event` have fields for the request id (`s3_request_id`) and extended request id (`s3_extended_request_id`) of the failed S3 request. Only the errors of `SdkMetadataClient` set them.
 
+* `ClientConfig::create_clients` fails if its `tokio::runtime::Handle` belongs to a current-thread runtime.
+
 ## v0.12.0 (November 12, 2026)
 
 * Add experimental environment variable `UNSTABLE_MOUNTPOINT_DISABLE_RETRY_QUOTA` to turn off the S3 client's retry quota. ([#2032](https://github.com/awslabs/mountpoint-s3/pull/2032))

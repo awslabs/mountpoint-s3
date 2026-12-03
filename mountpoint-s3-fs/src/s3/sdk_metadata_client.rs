@@ -55,6 +55,10 @@ pub struct SdkMetadataClient {
 
 impl SdkMetadataClient {
     /// A metadata client sending requests with `client` on the runtime of `tokio_handle`.
+    ///
+    /// If `tokio_handle` belongs to a current-thread runtime, requests polled on other threads only
+    /// make progress while the runtime's own thread drives it. A file system mounted with FUSE polls
+    /// the requests on its worker threads: it needs a multi-thread runtime.
     pub fn new(client: aws_sdk_s3::Client, tokio_handle: Handle) -> Self {
         Self {
             client,

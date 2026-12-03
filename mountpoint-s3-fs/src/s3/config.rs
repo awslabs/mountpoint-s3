@@ -13,7 +13,7 @@ use mountpoint_s3_client::{ObjectClient, S3CrtClient, S3RequestError};
 use tracing::warn;
 
 use crate::memory::{PagedPool, data_buffer_budget_for};
-use tokio::runtime::Handle;
+use tokio::runtime::{Handle, RuntimeFlavor};
 
 use super::S3Path;
 use super::credentials::{SdkCredentialsChain, SdkCredentialsConfig, SharedCredentials};
@@ -237,12 +237,22 @@ impl ClientConfig {
     /// enabled. The caller keeps it running for as long as the clients exist. With
     /// `validate_on_s3_path`, it loads the credentials and checks the bucket before it returns;
     /// without it, the credentials are first fetched for the clients' first request.
+    ///
+    /// Creating the clients fails if `tokio_handle` belongs to a current-thread runtime. The file
+    /// system polls the metadata client's requests on the FUSE worker threads. The CRT client
+    /// queries the credentials on its own threads. A current-thread runtime only runs their tasks,
+    /// I/O and timers while its own thread drives it: they would wait for as long as that thread
+    /// blocks.
     pub async fn create_clients(
         self,
         memory_pool: PagedPool,
         validate_on_s3_path: Option<&S3Path>,
         tokio_handle: Handle,
     ) -> anyhow::Result<S3Clients> {
+        anyhow::ensure!(
+            tokio_handle.runtime_flavor() != RuntimeFlavor::CurrentThread,
+            "the S3 clients need a multi-thread Tokio runtime: the given handle belongs to a current-thread runtime"
+        );
         let credentials = self.sdk_credentials(tokio_handle.clone()).await?;
         let (auth_config, sdk_auth) = match &credentials {
             // `Default` and `Profile` select the SDK credentials chain: both clients sign with its
@@ -572,6 +582,24 @@ mod tests {
             .with_candidate_sizes([CandidateSize::new(8 * 1024 * 1024)])
             .with_memory_limit(512 * 1024 * 1024)
             .build()
+    }
+
+    #[tokio::test]
+    async fn current_thread_runtime_fails_client_creation() {
+        let config = test_client_config(AuthConfig::NoSigning);
+        let Err(err) = config.create_clients(test_pool(), None, Handle::current()).await else {
+            panic!("a current-thread runtime should be rejected");
+        };
+        assert!(format!("{err:#}").contains("multi-thread Tokio runtime"), "{err:#}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn multi_thread_runtime_creates_the_clients() {
+        let config = test_client_config(AuthConfig::NoSigning);
+        config
+            .create_clients(test_pool(), None, Handle::current())
+            .await
+            .expect("a multi-thread runtime should be accepted");
     }
 
     rusty_fork_test! {
