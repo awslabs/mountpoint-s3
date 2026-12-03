@@ -85,11 +85,7 @@ fn main() -> io::Result<()> {
     let file_path = args.file_path;
     let direct = args.direct;
 
-    // The clients' Tokio runtime, leaked so that it runs until the process exits: dropping it would
-    // wait for any blocking task still running.
     let tokio_runtime = tokio::runtime::Runtime::new().expect("Failed to build the Tokio runtime");
-    let tokio_handle = tokio_runtime.handle().clone();
-    std::mem::forget(tokio_runtime);
 
     let temp_dir = tempdir().expect("Should be able to create temp directory");
     let mountpoint = temp_dir.path();
@@ -98,7 +94,7 @@ fn main() -> io::Result<()> {
         &args.bucket,
         &args.region,
         args.maximum_throughput_gbps,
-        tokio_handle,
+        tokio_runtime.handle().clone(),
     );
 
     #[cfg(not(target_os = "linux"))]
