@@ -127,7 +127,7 @@ impl MetadataClient for SdkMetadataClient {
     async fn list_objects(
         &self,
         bucket: &str,
-        continuation_token: Option<&str>,
+        continuation_token: Option<String>,
         delimiter: &str,
         max_keys: usize,
         prefix: &str,
@@ -136,7 +136,7 @@ impl MetadataClient for SdkMetadataClient {
             .client
             .list_objects_v2()
             .bucket(bucket)
-            .set_continuation_token(continuation_token.map(str::to_owned))
+            .set_continuation_token(continuation_token)
             .delimiter(delimiter)
             .max_keys(i32::try_from(max_keys).unwrap_or(i32::MAX))
             .prefix(prefix)
@@ -637,7 +637,12 @@ mod tests {
                 .respond_with(ResponseTemplate::new(200).set_body_string(LIST_RESPONSE)),
         );
 
-        let page = block_on(fixture.client().list_objects(BUCKET, Some("token"), "/", 1000, "dir/")).unwrap();
+        let page = block_on(
+            fixture
+                .client()
+                .list_objects(BUCKET, Some("token".to_owned()), "/", 1000, "dir/"),
+        )
+        .unwrap();
         assert_eq!(page.common_prefixes, ["dir/sub/"]);
         assert_eq!(page.next_continuation_token.as_deref(), Some("next"));
         let [a, b, c] = &page.objects[..] else {

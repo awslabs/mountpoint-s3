@@ -400,7 +400,7 @@ impl RemoteIter {
             let result = client
                 .list_objects(
                     &self.bucket,
-                    continuation_token.as_deref(),
+                    continuation_token,
                     "/",
                     self.page_size,
                     self.full_path.as_str(),
@@ -802,7 +802,7 @@ mod tests {
         async fn list_objects(
             &self,
             _bucket: &str,
-            continuation_token: Option<&str>,
+            continuation_token: Option<String>,
             _delimiter: &str,
             _max_keys: usize,
             _prefix: &str,

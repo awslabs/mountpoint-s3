@@ -1900,7 +1900,7 @@ async fn lookup_directory<OC: MetadataClient>(
     let mut continuation_token = None;
     loop {
         let result = client
-            .list_objects(bucket, continuation_token.as_deref(), "/", 1, directory_prefix)
+            .list_objects(bucket, continuation_token.take(), "/", 1, directory_prefix)
             .await;
         match &result {
             Ok(page)

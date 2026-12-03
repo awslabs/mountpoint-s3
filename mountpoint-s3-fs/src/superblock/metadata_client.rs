@@ -34,7 +34,7 @@ pub trait MetadataClient: Send + Sync {
     async fn list_objects(
         &self,
         bucket: &str,
-        continuation_token: Option<&str>,
+        continuation_token: Option<String>,
         delimiter: &str,
         max_keys: usize,
         prefix: &str,
@@ -251,12 +251,12 @@ where
     async fn list_objects(
         &self,
         bucket: &str,
-        continuation_token: Option<&str>,
+        continuation_token: Option<String>,
         delimiter: &str,
         max_keys: usize,
         prefix: &str,
     ) -> Result<ListPage, MetadataError> {
-        ObjectClient::list_objects(self, bucket, continuation_token, delimiter, max_keys, prefix)
+        ObjectClient::list_objects(self, bucket, continuation_token.as_deref(), delimiter, max_keys, prefix)
             .await
             .map(ListPage::from)
             .map_err(MetadataError::from_list_objects)
@@ -324,13 +324,13 @@ impl MetadataClient for InMemoryMetadata {
     async fn list_objects(
         &self,
         bucket: &str,
-        continuation_token: Option<&str>,
+        continuation_token: Option<String>,
         delimiter: &str,
         max_keys: usize,
         prefix: &str,
     ) -> Result<ListPage, MetadataError> {
         self.bucket
-            .list_objects(bucket, continuation_token, delimiter, max_keys, prefix)
+            .list_objects(bucket, continuation_token.as_deref(), delimiter, max_keys, prefix)
             .map(ListPage::from)
             .map_err(MetadataError::from_list_objects)
     }
