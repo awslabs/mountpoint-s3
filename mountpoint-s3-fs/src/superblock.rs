@@ -54,7 +54,7 @@ use handles_map::{InodeHandleMap, SetWriterError};
 #[cfg(any(test, feature = "mock"))]
 pub use metadata_client::InMemoryMetadata;
 pub use metadata_client::{
-    HeadInfo, ListPage, ListedObject, MetadataClient, MetadataError, MetadataErrorKind, MetadataErrorSource,
+    ErrorMeta, HeadInfo, ListPage, ListedObject, MetadataClient, MetadataError, MetadataErrorKind, MetadataErrorSource,
 };
 
 mod inode;

@@ -89,7 +89,7 @@ fn lookup_nonexistent() -> ErrorMetadata {
 }
 
 /// The error metadata of a failed request for `key`, with the HTTP status, S3 error code and
-/// message that the client reports.
+/// message that the client reports. The mock server sends no request ids.
 fn client_error(key: &str, status: Option<i32>, code: Option<&str>, message: Option<&str>) -> ErrorMetadata {
     ErrorMetadata {
         client_error_meta: ClientErrorMetadata {
@@ -100,6 +100,8 @@ fn client_error(key: &str, status: Option<i32>, code: Option<&str>, message: Opt
         error_code: Some(MOUNTPOINT_ERROR_CLIENT.to_owned()),
         s3_bucket_name: Some(DIRECTORY_BUCKET.to_owned()),
         s3_object_key: Some(key.to_owned()),
+        s3_request_id: None,
+        s3_extended_request_id: None,
     }
 }
 

@@ -13,9 +13,9 @@ use aws_sdk_s3::config::http::HttpResponse;
 use aws_sdk_s3::config::interceptors::BeforeTransmitInterceptorContextMut;
 use aws_sdk_s3::config::{ConfigBag, Intercept, RuntimeComponents};
 use aws_sdk_s3::error::{BoxError, ProvideErrorMetadata as _, SdkError};
+use aws_sdk_s3::operation::{RequestId as _, RequestIdExt as _};
 use aws_sdk_s3::primitives::DateTime;
 use aws_sdk_s3::types::{Object, OptionalObjectAttributes, RequestPayer};
-use mountpoint_s3_client::error_metadata::{ClientErrorMetadata, ProvideErrorMetadata};
 use mountpoint_s3_client::types::RestoreStatus;
 use regex::Regex;
 use thiserror::Error;
@@ -23,7 +23,9 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc2822;
 use tokio::runtime::Handle;
 
-use crate::superblock::{HeadInfo, ListPage, ListedObject, MetadataClient, MetadataError, MetadataErrorKind};
+use crate::superblock::{
+    ErrorMeta, HeadInfo, ListPage, ListedObject, MetadataClient, MetadataError, MetadataErrorKind, MetadataErrorSource,
+};
 use crate::sync::Arc;
 
 const HEAD_OBJECT: &str = "HeadObject";
@@ -285,7 +287,7 @@ enum SdkMetadataError {
     #[error("{operation} request failed")]
     Request {
         operation: &'static str,
-        meta: ClientErrorMetadata,
+        meta: ErrorMeta,
         #[source]
         source: Box<dyn std::error::Error + Send + Sync>,
     },
@@ -294,11 +296,11 @@ enum SdkMetadataError {
     InvalidResponse { operation: &'static str, reason: String },
 }
 
-impl ProvideErrorMetadata for SdkMetadataError {
-    fn meta(&self) -> ClientErrorMetadata {
+impl MetadataErrorSource for SdkMetadataError {
+    fn error_meta(&self) -> ErrorMeta {
         match self {
             SdkMetadataError::Request { meta, .. } => meta.clone(),
-            SdkMetadataError::InvalidResponse { .. } => ClientErrorMetadata::default(),
+            SdkMetadataError::InvalidResponse { .. } => ErrorMeta::default(),
         }
     }
 }
@@ -307,10 +309,11 @@ impl ProvideErrorMetadata for SdkMetadataError {
 ///
 /// `operation_error` tells, from the response's HTTP status and S3 error code, whether the response
 /// is one of the operation's own errors, and its kind. Those are outcomes of the operation, such as
-/// a missing key or an existing destination, rather than S3 failures, and carry no error metadata.
-/// Any other failure is of kind [Other](MetadataErrorKind::Other). Its metadata is the response's
-/// status, error code and message, except that throttling (HTTP 503) always reports the `SlowDown`
-/// code and message, as a HeadObject response has no body to read them from.
+/// a missing key or an existing destination, rather than S3 failures. Their metadata has no
+/// status, error code or message. Any other failure is of kind [Other](MetadataErrorKind::Other).
+/// Its metadata has the response's status, error code and message, except that throttling (HTTP
+/// 503) always reports the `SlowDown` code and message, as a HeadObject response has no body to read
+/// them from. The metadata of every failure with a response has the response's request ids.
 fn request_error<E>(
     operation: &'static str,
     error: SdkError<E, HttpResponse>,
@@ -320,22 +323,29 @@ where
     E: aws_sdk_s3::error::ProvideErrorMetadata + std::error::Error + Send + Sync + 'static,
 {
     let status = error.raw_response().map(|response| response.status().as_u16());
+    let request_ids = ErrorMeta {
+        request_id: error.request_id().map(str::to_owned),
+        extended_request_id: error.extended_request_id().map(str::to_owned),
+        ..Default::default()
+    };
     let (kind, meta) = match (operation_error(status, error.code()), status) {
-        (Some(kind), _) => (kind, ClientErrorMetadata::default()),
+        (Some(kind), _) => (kind, request_ids),
         (None, Some(503)) => (
             MetadataErrorKind::Other,
-            ClientErrorMetadata {
-                http_code: Some(503),
+            ErrorMeta {
+                http_status: Some(503),
                 error_code: Some("SlowDown".to_owned()),
                 error_message: Some("Please reduce your request rate.".to_owned()),
+                ..request_ids
             },
         ),
         (None, _) => (
             MetadataErrorKind::Other,
-            ClientErrorMetadata {
-                http_code: status.map(i32::from),
+            ErrorMeta {
+                http_status: status.map(i32::from),
                 error_code: error.code().map(str::to_owned),
                 error_message: error.message().map(str::to_owned),
+                ..request_ids
             },
         ),
     };
@@ -477,6 +487,8 @@ mod tests {
 
     const BUCKET: &str = "amzn-s3-demo-bucket";
     const BUCKET_OWNER: &str = "111122223333";
+    const REQUEST_ID: &str = "4442587FB7D0A2F9";
+    const EXTENDED_REQUEST_ID: &str = "vlR7PnpV2Ce81l0PRw6jlUpck7Jo5ZsQjryTjKlc5aLWGVHPZLj5NeC6qMa0emYBDXOo6QBU0Wo=";
 
     /// A local HTTP server, and the runtime the client's requests run on.
     struct Fixture {
@@ -741,7 +753,7 @@ mod tests {
         Rename,
     }
 
-    /// The error metadata a failed request reports.
+    /// The error metadata a failed request reports, besides the response's request ids.
     #[derive(Debug, Clone, Copy)]
     enum ExpectedMeta {
         /// None: the response is one of the operation's own errors.
@@ -775,7 +787,9 @@ mod tests {
         expected_meta: ExpectedMeta,
     ) {
         let fixture = Fixture::new();
-        let response = ResponseTemplate::new(status);
+        let response = ResponseTemplate::new(status)
+            .insert_header("x-amz-request-id", REQUEST_ID)
+            .insert_header("x-amz-id-2", EXTENDED_REQUEST_ID);
         let response = match code {
             Some(code) => response.set_body_string(error_body(code)),
             None => response,
@@ -794,20 +808,27 @@ mod tests {
         .unwrap_err();
 
         assert_eq!(error.kind(), &expected_kind);
+        let request_ids = ErrorMeta {
+            request_id: Some(REQUEST_ID.to_owned()),
+            extended_request_id: Some(EXTENDED_REQUEST_ID.to_owned()),
+            ..Default::default()
+        };
         let expected_meta = match expected_meta {
-            ExpectedMeta::None => ClientErrorMetadata::default(),
-            ExpectedMeta::Response => ClientErrorMetadata {
-                http_code: Some(status.into()),
+            ExpectedMeta::None => request_ids,
+            ExpectedMeta::Response => ErrorMeta {
+                http_status: Some(status.into()),
                 error_code: code.map(str::to_owned),
                 error_message: code.map(|code| format!("{code} message")),
+                ..request_ids
             },
-            ExpectedMeta::SlowDown => ClientErrorMetadata {
-                http_code: Some(503),
+            ExpectedMeta::SlowDown => ErrorMeta {
+                http_status: Some(503),
                 error_code: Some("SlowDown".to_owned()),
                 error_message: Some("Please reduce your request rate.".to_owned()),
+                ..request_ids
             },
         };
-        assert_eq!(error.meta(), expected_meta);
+        assert_eq!(error.error_meta(), expected_meta);
     }
 
     /// A bucket owner that isn't a valid header value fails each request before it is sent.

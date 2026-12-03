@@ -29,7 +29,7 @@ pub use fs::{S3Filesystem, S3FilesystemConfig, ServerSideEncryption};
 #[cfg(any(test, feature = "mock"))]
 pub use superblock::InMemoryMetadata;
 pub use superblock::{
-    HeadInfo, ListPage, ListedObject, MetadataClient, MetadataError, MetadataErrorKind, MetadataErrorSource,
+    ErrorMeta, HeadInfo, ListPage, ListedObject, MetadataClient, MetadataError, MetadataErrorKind, MetadataErrorSource,
     Superblock, SuperblockConfig,
 };
 

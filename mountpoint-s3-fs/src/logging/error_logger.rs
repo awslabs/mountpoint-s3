@@ -23,6 +23,8 @@ const VERSION: &str = "1";
 /// Fields `error_code`, `s3_error_http_status` and `s3_error_code` may be used to detect specific
 /// failure conditions, for instance, errors caused by throttling or a lack of permissions. Fields
 /// `s3_object_key` and `s3_error_message` may be used to provide further diagnostics to the user.
+/// Fields `s3_request_id` and `s3_extended_request_id` identify the failed S3 request, for instance
+/// in a support case. Only the metadata requests of `SdkMetadataClient` report them.
 ///
 /// Note that most of the fields are optional and may not be present in the event. Only `operation`,
 /// `error_code`, `timestamp` amd `version` will be present in all events. The field `error_code`
@@ -137,6 +139,8 @@ pub struct Event {
     pub s3_error_http_status: Option<i32>,
     pub s3_error_code: Option<String>,
     pub s3_error_message: Option<String>,
+    pub s3_request_id: Option<String>,
+    pub s3_extended_request_id: Option<String>,
     pub version: String,
 }
 
@@ -158,6 +162,8 @@ impl Event {
             s3_error_http_status: None,
             s3_error_code: None,
             s3_error_message: None,
+            s3_request_id: None,
+            s3_extended_request_id: None,
         }
     }
 
@@ -175,6 +181,8 @@ impl Event {
             s3_error_http_status: error.meta().client_error_meta.http_code,
             s3_error_code: error.meta().client_error_meta.error_code.clone(),
             s3_error_message: error.meta().client_error_meta.error_message.clone(),
+            s3_request_id: error.meta().s3_request_id.clone(),
+            s3_extended_request_id: error.meta().s3_extended_request_id.clone(),
             version: VERSION.to_string(),
         }
     }
@@ -222,6 +230,8 @@ mod tests {
                 error_code: Some(MOUNTPOINT_ERROR_CLIENT.to_string()),
                 s3_bucket_name: Some("amzn-s3-demo-bucket".to_string()),
                 s3_object_key: Some("key".to_string()),
+                s3_request_id: Some("NTKJWKHQBYNS73A9".to_string()),
+                s3_extended_request_id: Some("Nc9kWNrf4kGoq5NIUnQ4t7u04ZZXGm".to_string()),
             }),
         }];
         let mut expected_events = [Event {
@@ -238,6 +248,8 @@ mod tests {
             s3_error_http_status: Some(404),
             s3_error_code: Some("NoSuchKey".to_string()),
             s3_error_message: Some("The specified key does not exist.".to_string()),
+            s3_request_id: Some("NTKJWKHQBYNS73A9".to_string()),
+            s3_extended_request_id: Some("Nc9kWNrf4kGoq5NIUnQ4t7u04ZZXGm".to_string()),
             version: VERSION.to_string(),
         }];
 
