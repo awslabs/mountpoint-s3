@@ -1480,6 +1480,61 @@ mod tests {
         }
     }
 
+    /// A `flush` from a process other than the opener commits an incremental upload and leaves it
+    /// pending. An open then completes the pending upload, which has nothing left to upload. The
+    /// opener's `close` succeeds, even when a HeadObject request after the commit would fail.
+    #[tokio::test]
+    async fn test_pending_append_after_commit() {
+        let test_name = "test_pending_append_after_commit";
+        // The first HeadObject is the check of the open for appending. Fail the second one, which a
+        // restart of the request after the commit would send.
+        let head_failures = HashMap::from([(2, ObjectClientError::ClientError(MockClientError("head failed".into())))]);
+        let client = setup_mock_client(test_name);
+        let failing_client = Arc::new(countdown_failure_client(
+            client.clone(),
+            CountdownFailureConfig {
+                head_failures,
+                ..Default::default()
+            },
+        ));
+        let fs = setup_fs_with_client(
+            failing_client,
+            client.mock_bucket(),
+            S3FilesystemConfig {
+                incremental_upload: true,
+                ..Default::default()
+            },
+        );
+        let entry = test_file_entry(test_name, &fs, TestFile::Existing).await;
+        let ino = entry.attr.ino;
+
+        let fd = fs
+            .open(ino, OpenFlags::O_WRONLY, 0)
+            .await
+            .expect("open for appending should succeed");
+        fs.write(
+            ino,
+            fd.fh,
+            entry.attr.size,
+            APPENDED_CONTENT,
+            fuser::WriteFlags::empty(),
+            0,
+            None,
+        )
+        .await
+        .expect("buffering a write should succeed");
+        fs.flush(ino, fd.fh, fuser::LockOwner(0), 123)
+            .await
+            .expect("a flush from another process should commit the appended data");
+
+        fs.open(ino, OpenFlags::empty(), 456)
+            .await
+            .expect("open for reading should succeed");
+        fs.flush(ino, fd.fh, fuser::LockOwner(0), 0)
+            .await
+            .expect("the opener's close should succeed");
+    }
+
     /// A file system over a client that fails to complete the first upload. Returns it with the entry
     /// of a file before a write handle wrote it. A `flush` from a process other than the opener left
     /// the upload of the handle pending.

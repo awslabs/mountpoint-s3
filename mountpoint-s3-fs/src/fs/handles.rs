@@ -1,7 +1,7 @@
 use std::str::FromStr as _;
 
 use mountpoint_s3_client::ObjectClient;
-use mountpoint_s3_client::types::ETag;
+use mountpoint_s3_client::types::{ChecksumAlgorithm, ETag};
 use tracing::{debug, error};
 
 use crate::fs::InodeError;
@@ -128,6 +128,7 @@ where
                         full_key.into(),
                         current_offset,
                         initial_etag.clone(),
+                        None,
                     );
                     UploadState::AppendInProgress {
                         request,
@@ -243,8 +244,8 @@ where
                 written_bytes,
             } => {
                 let current_offset = request.current_offset();
-                let etag = match Self::commit_append(request, &handle.location).await {
-                    Ok(etag) => etag,
+                let (etag, checksum_algorithm) = match Self::commit_append(request, &handle.location).await {
+                    Ok(result) => result,
                     Err(e) => {
                         *self = UploadState::Failed(e.to_errno());
                         Self::finish_on_error(fs.metablock.clone(), handle.ino, &handle.location, fh).await;
@@ -252,13 +253,15 @@ where
                     }
                 };
 
-                // Restart append request.
+                // Restart append request. It takes the checksum algorithm of the finished request and
+                // sends no HeadObject. A change to the object fails its next PutObject (`If-Match`).
                 let initial_etag = etag.or(initial_etag);
                 let request = fs.uploader.start_incremental_upload(
                     handle.location.bucket_name().to_owned(),
                     handle.location.full_key().to_string(),
                     current_offset,
                     initial_etag.clone(),
+                    Some(checksum_algorithm),
                 );
                 *self = UploadState::AppendInProgress {
                     request,
@@ -412,7 +415,7 @@ where
         fh: fuser::FileHandle,
     ) -> Result<Lookup, InodeError> {
         match Self::commit_append(upload, key).await {
-            Ok(etag) => {
+            Ok((etag, _)) => {
                 let etag = etag.or(initial_etag);
                 metablock.finish_writing(ino, etag, fh).await
             }
@@ -423,15 +426,18 @@ where
         }
     }
 
-    async fn commit_append(upload: AppendUploadRequest<Client>, key: &S3Location) -> Result<Option<ETag>, InodeError> {
+    async fn commit_append(
+        upload: AppendUploadRequest<Client>,
+        key: &S3Location,
+    ) -> Result<(Option<ETag>, Option<ChecksumAlgorithm>), InodeError> {
         match upload.complete().await {
-            Ok(Some(result)) => {
+            Ok((Some(result), checksum_algorithm)) => {
                 debug!(%key, "put succeeded");
-                Ok(Some(result.etag))
+                Ok((Some(result.etag), checksum_algorithm))
             }
-            Ok(None) => {
+            Ok((None, checksum_algorithm)) => {
                 debug!(%key, "no put required");
-                Ok(None)
+                Ok((None, checksum_algorithm))
             }
             Err(e) => Err(InodeError::upload_error(e, key.clone())),
         }

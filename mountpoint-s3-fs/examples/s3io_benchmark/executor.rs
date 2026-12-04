@@ -429,7 +429,7 @@ impl Executor {
         let bucket = &config.bucket;
         let object_key = &config.object_key;
 
-        let mut request = uploader.start_incremental_upload(bucket.to_string(), object_key.to_string(), 0, None);
+        let mut request = uploader.start_incremental_upload(bucket.to_string(), object_key.to_string(), 0, None, None);
 
         let mut offset = 0u64;
         let target_size = config.object_size;
