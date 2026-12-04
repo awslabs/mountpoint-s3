@@ -1,3 +1,5 @@
+// Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
 use std::fmt::Debug;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -184,6 +186,16 @@ For FUSE file descriptors (Linux-only), it should be of the format `/dev/fd/N`.\
         help_heading = CLIENT_OPTIONS_HEADER
     )]
     pub max_threads: u64,
+
+    #[clap(
+        long,
+        help = "Maximum independent reader streams per open file",
+        value_name = "N",
+        default_value = "1",
+        value_parser = value_parser!(u64).range(1..=128),
+        help_heading = CLIENT_OPTIONS_HEADER
+    )]
+    pub max_read_streams: u64,
 
     #[clap(
         long,
@@ -545,7 +557,10 @@ impl CliArgs {
     }
 
     pub fn filesystem_config(&self, sse: ServerSideEncryption, s3_personality: S3Personality) -> S3FilesystemConfig {
-        let mut filesystem_config = S3FilesystemConfig::default();
+        let mut filesystem_config = S3FilesystemConfig {
+            max_read_streams: self.max_read_streams as usize,
+            ..Default::default()
+        };
         if let Some(uid) = self.uid {
             filesystem_config.uid = uid;
         }
@@ -891,6 +906,17 @@ fn parse_bucket_name_or_s3_uri(bucket_name_or_uri: &str) -> Result<BucketNameOrS
 mod tests {
     use super::*;
     use test_case::test_case;
+
+    #[test]
+    fn read_stream_configuration_defaults_to_one_and_reaches_filesystem() {
+        let args = CliArgs::try_parse_from(["mount-s3", "bucket", "test/location"]).unwrap();
+        let config = args.filesystem_config(args.server_side_encryption().unwrap(), S3Personality::Standard);
+        assert_eq!(config.max_read_streams, 1);
+
+        let args = CliArgs::try_parse_from(["mount-s3", "bucket", "test/location", "--max-read-streams=8"]).unwrap();
+        let config = args.filesystem_config(args.server_side_encryption().unwrap(), S3Personality::Standard);
+        assert_eq!(config.max_read_streams, 8);
+    }
 
     #[test_case("s3://bucket--eun1-az1--x-s3", true; "s3:// example bucket")]
     #[test_case("s3://bucket--eun1-az1--x-s3/", true; "s3:// example bucket with empty prefix")]

@@ -1,3 +1,5 @@
+// Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
 //! Module for the on-disk data cache implementation.
 
 use std::fs;
@@ -8,6 +10,8 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 use bytes::Bytes;
+use futures::executor::ThreadPool;
+use futures::task::SpawnExt;
 use linked_hash_map::LinkedHashMap;
 use mountpoint_s3_client::checksums::crc32c::{self, Crc32c};
 use sha2::{Digest, Sha256};
@@ -28,7 +32,7 @@ use crate::metrics::defs::{
 };
 use crate::object::ObjectId;
 use crate::prefetch::CursorId;
-use crate::sync::Mutex;
+use crate::sync::{Arc, Mutex};
 
 use super::{BlockIndex, ChecksummedBytes, DataCache, DataCacheResult};
 
@@ -39,11 +43,14 @@ const CACHE_VERSION: &str = "V2";
 const HASHED_DIR_SPLIT_INDEX: usize = 2;
 
 /// On-disk implementation of [DataCache].
+#[derive(Clone)]
 pub struct DiskDataCache {
-    config: DiskDataCacheConfig,
+    config: Arc<DiskDataCacheConfig>,
     pool: PagedPool,
     /// Tracks blocks usage. `None` when no cache limit was set.
-    usage: Option<Mutex<UsageInfo<DiskBlockKey>>>,
+    usage: Option<Arc<Mutex<UsageInfo<DiskBlockKey>>>>,
+    /// Cache writes can block on dirty-page throttling. Keep them off the S3 event loop.
+    write_pool: Arc<Result<ThreadPool, std::io::Error>>,
 }
 
 /// Configuration for a [DiskDataCache].
@@ -334,9 +341,78 @@ impl DiskDataCache {
     pub fn new(config: DiskDataCacheConfig, pool: PagedPool) -> Self {
         let usage = match &config.limit {
             CacheLimit::Unbounded => None,
-            CacheLimit::TotalSize { .. } | CacheLimit::AvailableSpace { .. } => Some(Mutex::new(UsageInfo::new())),
+            CacheLimit::TotalSize { .. } | CacheLimit::AvailableSpace { .. } => {
+                Some(Arc::new(Mutex::new(UsageInfo::new())))
+            }
         };
-        DiskDataCache { config, pool, usage }
+        let write_pool = ThreadPool::builder()
+            .pool_size(2)
+            .name_prefix("s3-cache-write-")
+            .create();
+        DiskDataCache {
+            config: Arc::new(config),
+            pool,
+            usage,
+            write_pool: Arc::new(write_pool),
+        }
+    }
+
+    fn put_block_sync(
+        &self,
+        cache_key: ObjectId,
+        block_idx: BlockIndex,
+        block_offset: u64,
+        bytes: ChecksummedBytes,
+        _object_size: usize,
+    ) -> DataCacheResult<()> {
+        if block_offset != block_idx * self.config.block_size {
+            return Err(DataCacheError::InvalidBlockOffset);
+        }
+        let start = Instant::now();
+        let bytes_len = bytes.len();
+        let block_key = DiskBlockKey::new(&cache_key, block_idx);
+        let path = self.get_path_for_block_key(&block_key);
+        trace!(?cache_key, ?path, "new block will be created in disk cache");
+
+        // Capture the put operation result separately from metrics recording
+        // to ensure we can record both success and error metrics consistently
+        let put_result = (|| -> DataCacheResult<()> {
+            let block = DiskBlock::new(cache_key, block_idx, block_offset, bytes).map_err(|err| match err {
+                DiskBlockCreationError::IntegrityError(_e) => DataCacheError::InvalidBlockContent,
+            })?;
+
+            let size = block.serialized_size()?;
+            let reservation = {
+                let eviction_start = Instant::now();
+                let result = self.reserve(size);
+                metrics::histogram!(CACHE_EVICT_LATENCY, ATTR_CACHE => CACHE_DISK)
+                    .record(eviction_start.elapsed().as_micros() as f64);
+                result
+            }?;
+
+            let (temp_file, size) = self.write_block(&path, block)?;
+
+            if let Some(usage) = &self.usage {
+                let mut usage = usage.lock().unwrap();
+                _ = temp_file.persist(path).map_err(|e| e.error)?;
+                usage.add(block_key, size);
+                if let Some(reservation) = reservation {
+                    reservation.release(&mut usage);
+                }
+            } else {
+                _ = temp_file.persist(path).map_err(|e| e.error)?;
+            }
+
+            Ok(())
+        })();
+
+        if put_result.is_ok() {
+            metrics::histogram!(CACHE_PUT_IO_SIZE, ATTR_CACHE => CACHE_DISK).record(bytes_len as f64);
+        } else {
+            metrics::counter!(CACHE_PUT_ERRORS, ATTR_CACHE => CACHE_DISK).increment(1);
+        }
+        metrics::histogram!(CACHE_PUT_LATENCY, ATTR_CACHE => CACHE_DISK).record(start.elapsed().as_micros() as f64);
+        put_result
     }
 
     /// Get the relative path for the given block.
@@ -581,56 +657,18 @@ impl DataCache for DiskDataCache {
         block_idx: BlockIndex,
         block_offset: u64,
         bytes: ChecksummedBytes,
-        _object_size: usize,
+        object_size: usize,
     ) -> DataCacheResult<()> {
-        if block_offset != block_idx * self.config.block_size {
-            return Err(DataCacheError::InvalidBlockOffset);
-        }
-        let start = Instant::now();
-        let bytes_len = bytes.len();
-        let block_key = DiskBlockKey::new(&cache_key, block_idx);
-        let path = self.get_path_for_block_key(&block_key);
-        trace!(?cache_key, ?path, "new block will be created in disk cache");
-
-        // Capture the put operation result separately from metrics recording
-        // to ensure we can record both success and error metrics consistently
-        let put_result = (|| -> DataCacheResult<()> {
-            let block = DiskBlock::new(cache_key, block_idx, block_offset, bytes).map_err(|err| match err {
-                DiskBlockCreationError::IntegrityError(_e) => DataCacheError::InvalidBlockContent,
+        let pool =
+            self.write_pool.as_ref().as_ref().map_err(|error| {
+                DataCacheError::IoFailure(anyhow::anyhow!("cache write executor unavailable: {error}"))
             })?;
-
-            let size = block.serialized_size()?;
-            let reservation = {
-                let eviction_start = Instant::now();
-                let result = self.reserve(size);
-                metrics::histogram!(CACHE_EVICT_LATENCY, ATTR_CACHE => CACHE_DISK)
-                    .record(eviction_start.elapsed().as_micros() as f64);
-                result
-            }?;
-
-            let (temp_file, size) = self.write_block(&path, block)?;
-
-            if let Some(usage) = &self.usage {
-                let mut usage = usage.lock().unwrap();
-                _ = temp_file.persist(path).map_err(|e| e.error)?;
-                usage.add(block_key, size);
-                if let Some(reservation) = reservation {
-                    reservation.release(&mut usage);
-                }
-            } else {
-                _ = temp_file.persist(path).map_err(|e| e.error)?;
-            }
-
-            Ok(())
-        })();
-
-        if put_result.is_ok() {
-            metrics::histogram!(CACHE_PUT_IO_SIZE, ATTR_CACHE => CACHE_DISK).record(bytes_len as f64);
-        } else {
-            metrics::counter!(CACHE_PUT_ERRORS, ATTR_CACHE => CACHE_DISK).increment(1);
-        }
-        metrics::histogram!(CACHE_PUT_LATENCY, ATTR_CACHE => CACHE_DISK).record(start.elapsed().as_micros() as f64);
-        put_result
+        let cache = self.clone();
+        pool.spawn_with_handle(
+            async move { cache.put_block_sync(cache_key, block_idx, block_offset, bytes, object_size) },
+        )
+        .map_err(|error| DataCacheError::IoFailure(anyhow::anyhow!("cannot schedule cache write: {error}")))?
+        .await
     }
 
     fn block_size(&self) -> u64 {
@@ -1424,6 +1462,63 @@ mod tests {
             "data" => assert!(matches!(err, DiskBlockReadWriteError::InvalidBlockLength(_))),
             _ => panic!("invalid length: {length_to_corrupt}"),
         }
+    }
+
+    #[test]
+    fn blocked_cache_write_does_not_block_request_executor() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        let directory = tempfile::tempdir().unwrap();
+        let cache = DiskDataCache::new(
+            DiskDataCacheConfig {
+                cache_directory: directory.path().to_path_buf(),
+                block_size: 4096,
+                limit: CacheLimit::TotalSize { max_size: 8192 },
+            },
+            PagedPool::config()
+                .with_candidate_sizes([CandidateSize::new(4096)])
+                .with_no_memory_limit()
+                .build(),
+        );
+        // Stop the write at eviction, independently of disk speed or scheduler timing.
+        let guard = cache.usage.as_ref().unwrap().lock().unwrap();
+        let executor = ThreadPool::builder().pool_size(1).create().unwrap();
+        let (started_tx, started_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let writer = cache.clone();
+        executor
+            .spawn(async move {
+                started_tx.send(()).unwrap();
+                let result = writer
+                    .put_block(
+                        ObjectId::new("key".to_owned(), ETag::for_tests()),
+                        0,
+                        0,
+                        ChecksummedBytes::new("payload".into()),
+                        7,
+                    )
+                    .await;
+                done_tx.send(result).unwrap();
+            })
+            .unwrap();
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let (progress_tx, progress_rx) = mpsc::channel();
+        executor
+            .spawn(async move {
+                progress_tx.send(()).unwrap();
+            })
+            .unwrap();
+        let progress = progress_rx.recv_timeout(Duration::from_secs(5));
+        drop(guard);
+        // Release the blocked write even if the progress assertion will fail.
+        done_rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        progress.expect("a blocked cache write must leave the request executor available");
+        let bytes = block_on(cache.get_block(&ObjectId::new("key".to_owned(), ETag::for_tests()), 0, 0, 7, None))
+            .unwrap()
+            .unwrap()
+            .into_bytes()
+            .unwrap();
+        assert_eq!(&bytes[..], b"payload");
     }
 
     #[test]
