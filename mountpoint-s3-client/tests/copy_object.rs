@@ -47,6 +47,7 @@ async fn test_copy_objects() {
 #[test_case("a%41b.txt"; "percent escape")]
 #[test_case("é日本.txt"; "non-ASCII")]
 #[test_case("a\tb.txt"; "tab")]
+#[test_case("a\nb.txt"; "newline")]
 #[test_case("a.txt "; "trailing space")]
 #[test_case("a b+c&d=e?f#g.txt"; "other special characters")]
 #[tokio::test]
