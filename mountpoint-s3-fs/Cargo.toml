@@ -63,7 +63,7 @@ tempfile = "3.27.0"
 thiserror = "2.0.18"
 time = { version = "0.3.53", features = ["macros", "formatting", "serde-well-known"] }
 # Credential queries are spawned on the caller's runtime, with a timeout.
-tokio = { version = "1.52.3", features = ["rt", "time"] }
+tokio = { version = "1.52.3", features = ["rt", "sync", "time"] }
 tracing = { version = "0.1.44", features = ["log"] }
 tracing-log = "0.2.0"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
