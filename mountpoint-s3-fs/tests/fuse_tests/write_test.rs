@@ -1932,6 +1932,60 @@ async fn append_fails_on_object_replaced_mock(initial_content: &[u8]) {
     append_fails_on_object_replaced(fuse::mock_server_session::new, initial_content).await;
 }
 
+/// With lookups served from the metadata cache, an append to a file that a directory listing found
+/// starts from the size and ETag of the listed object.
+async fn append_after_readdir(creator_fn: impl TestSessionCreator) {
+    const KEY: &str = "dir/append.txt";
+
+    let config = TestSessionConfig {
+        filesystem_config: S3FilesystemConfig {
+            cache_config: CacheConfig {
+                serve_lookup_from_cache: true,
+                file_ttl: Duration::from_secs(600),
+                dir_ttl: Duration::from_secs(600),
+                ..Default::default()
+            },
+            incremental_upload: true,
+            // Incremental uploads append, which S3 only serves in directory buckets.
+            s3_personality: S3Personality::ExpressOneZone,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let test_session = creator_fn("append_after_readdir", config).await;
+    test_session.client().put_object(KEY, b"initial.").await.unwrap();
+
+    // The listing creates the file's inode with the size and ETag that ListObjectsV2 returned.
+    let dir_entry_names = read_dir_to_entry_names(read_dir(test_session.mount_path().join("dir")).unwrap());
+    assert_eq!(dir_entry_names, ["append.txt"]);
+
+    // Opening the file finds that inode in the cache. The append starts at the listed size, on the
+    // condition that the object still has the listed ETag.
+    let mut f = File::options()
+        .append(true)
+        .open(test_session.mount_path().join(KEY))
+        .unwrap();
+    f.write_all(b"appended.").unwrap();
+    f.sync_all().unwrap();
+    drop(f);
+
+    assert_eq!(
+        test_session.client().get_object_content(KEY).await.unwrap(),
+        b"initial.appended."
+    );
+}
+
+#[cfg(feature = "s3express_tests")]
+#[tokio::test]
+async fn append_after_readdir_s3() {
+    append_after_readdir(fuse::s3_session::new).await;
+}
+
+#[tokio::test]
+async fn append_after_readdir_mock() {
+    append_after_readdir(fuse::mock_server_session::new).await;
+}
+
 // The test matrix below names its test cases after these aliases of the session creators.
 use fuse::mock_server_session::new as MOCK;
 #[cfg(feature = "s3_tests")]
