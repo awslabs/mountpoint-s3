@@ -920,8 +920,8 @@ impl<OC: MetadataClient + Clone> Metablock for Superblock<OC> {
 
     /// Concludes a writing operation for a file handle and marks the inode closed for writing anymore.
     ///
-    /// Transitions the inode and all its ancestor directories from local writing state to remote
-    /// state as needed.
+    /// Transitions the inode and, after a successful upload, all its ancestor directories from local
+    /// writing state to remote state as needed.
     /// Updates the inode with the latest state in S3 and invalidates the closed writer-handle.
     async fn finish_writing(&self, ino: INodeNo, etag: Option<ETag>, fh: FileHandle) -> Result<Lookup, InodeError> {
         let inode = self.inner.get(ino)?;
@@ -962,6 +962,7 @@ impl<OC: MetadataClient + Clone> Metablock for Superblock<OC> {
                 // existing lookup) but invalidates the inode's stats instead, so that we refresh
                 // them from S3 when next queried.
 
+                let uploaded = etag.is_some();
                 if let Some(etag) = etag {
                     // Upload succeeded (with the new `etag`)
                     //
@@ -982,7 +983,10 @@ impl<OC: MetadataClient + Clone> Metablock for Superblock<OC> {
                 }
 
                 // Walk up the ancestors from parent to first remote ancestor to transition
-                // the inode and all "local" containing directories to "remote".
+                // the inode and all "local" containing directories to "remote". After a failed
+                // upload, only detach the inode from its parent: the local directories stay as
+                // they were before the file was created. If an incremental upload had already
+                // appended parts, a lookup that finds them in S3 makes the directories remote.
                 let children_inos = std::iter::once(inode.ino()).chain(ancestors.iter().map(|ancestor| ancestor.ino()));
                 for (ancestor_state, child_ino) in ancestors_states.iter_mut().rev().zip(children_inos) {
                     match &mut ancestor_state.kind_data {
@@ -990,6 +994,9 @@ impl<OC: MetadataClient + Clone> Metablock for Superblock<OC> {
                         InodeKindData::Directory { writing_children, .. } => {
                             writing_children.remove(&child_ino);
                         }
+                    }
+                    if !uploaded {
+                        break;
                     }
                     ancestor_state.write_status = WriteStatus::Remote;
                 }
@@ -3143,12 +3150,13 @@ mod tests {
         let bucket = Bucket::new("test_bucket").unwrap();
         let mock_bucket = std::sync::Arc::new(MockBucket::config().name(bucket.to_string()).build());
         let superblock = Superblock::new(
-            InMemoryMetadata::new(mock_bucket),
+            InMemoryMetadata::new(mock_bucket.clone()),
             S3Path::new(bucket, Default::default()),
             Default::default(),
         );
 
         let nested_dirs = (0..5).map(|i| format!("level{i}")).collect::<Vec<_>>();
+        let mut dir_inos = Vec::new();
         let leaf_dir_ino = {
             let mut parent_dir_ino = INodeNo::ROOT;
             for dirname in &nested_dirs {
@@ -3165,6 +3173,7 @@ mod tests {
                 );
 
                 parent_dir_ino = dir_lookedup.ino();
+                dir_inos.push(parent_dir_ino);
             }
             parent_dir_ino
         };
@@ -3187,17 +3196,29 @@ mod tests {
             .await
             .expect("should be able to start writing");
 
-        // Invoke [finish_writing], without actually adding the
-        // object to the bucket
+        // Upload the object and invoke [finish_writing] with its ETag.
+        let key = format!("{}/{filename}", nested_dirs.join("/"));
+        let object = MockObject::constant(0xaa, 0, ETag::for_tests());
+        mock_bucket.add_object(&key, object.clone());
         superblock
-            .finish_writing(new_inode.ino(), None, FileHandle(0))
+            .finish_writing(new_inode.ino(), Some(object.etag()), FileHandle(0))
             .await
             .unwrap();
 
-        // All nested dirs disappear
+        // All nested dirs are remote and still exist.
+        for dir_ino in dir_inos {
+            assert_eq!(
+                superblock
+                    .get_write_status(dir_ino)
+                    .expect("should get write status with read lock"),
+                WriteStatus::Remote
+            );
+        }
         let dirname = nested_dirs.first().unwrap();
-        let lookedup = superblock.lookup(INodeNo::ROOT, dirname.as_ref()).await;
-        assert!(matches!(lookedup, Err(InodeError::FileDoesNotExist(_, _))));
+        superblock
+            .lookup(INodeNo::ROOT, dirname.as_ref())
+            .await
+            .expect("the first nested dir should exist");
     }
 
     #[tokio::test]

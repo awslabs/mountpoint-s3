@@ -1480,6 +1480,68 @@ mod tests {
         }
     }
 
+    /// A failed commit of a new file leaves the local directory that contains it, while another new
+    /// file in it is still being written.
+    #[tokio::test]
+    async fn test_local_directory_after_failed_commit() {
+        let test_name = "test_local_directory_after_failed_commit";
+        // Fail the first PutObject, which is the commit.
+        let put_single_failures =
+            HashMap::from([(1, ObjectClientError::ClientError(MockClientError("put failed".into())))]);
+        let client = setup_mock_client(test_name);
+        let failing_client = Arc::new(countdown_failure_client(
+            client.clone(),
+            CountdownFailureConfig {
+                put_single_failures,
+                ..Default::default()
+            },
+        ));
+        let fs = setup_fs_with_client(
+            failing_client,
+            client.mock_bucket(),
+            S3FilesystemConfig {
+                incremental_upload: true,
+                ..Default::default()
+            },
+        );
+        let dir_ino = fs
+            .mkdir(INodeNo::ROOT, "dir".as_ref(), 0o755, 0)
+            .await
+            .expect("mkdir should succeed")
+            .attr
+            .ino;
+
+        let mut fhs = Vec::new();
+        for name in ["a.txt", "b.txt"] {
+            let ino = fs
+                .mknod(dir_ino, name.as_ref(), libc::S_IFREG | libc::S_IRWXU, 0, 0)
+                .await
+                .expect("mknod should succeed")
+                .attr
+                .ino;
+            let fh = fs
+                .open(ino, OpenFlags::O_WRONLY, 0)
+                .await
+                .expect("open for writing should succeed")
+                .fh;
+            fs.write(ino, fh, 0, APPENDED_CONTENT, fuser::WriteFlags::empty(), 0, None)
+                .await
+                .expect("buffering a write should succeed");
+            fhs.push((ino, fh));
+        }
+        let (ino, fh) = fhs[1];
+        fs.fsync(ino, fh, false)
+            .await
+            .expect_err("committing should fail when PutObject fails");
+
+        fs.lookup(INodeNo::ROOT, "dir".as_ref())
+            .await
+            .expect("the local directory should still exist");
+        fs.mknod(dir_ino, "c.txt".as_ref(), libc::S_IFREG | libc::S_IRWXU, 0, 0)
+            .await
+            .expect("creating a file in the local directory should succeed");
+    }
+
     /// A `flush` from a process other than the opener commits an incremental upload and leaves it
     /// pending. An open then completes the pending upload, which has nothing left to upload. The
     /// opener's `close` succeeds, even when a HeadObject request after the commit would fail.
