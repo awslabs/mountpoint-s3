@@ -158,7 +158,11 @@ where
         debug!("New request");
         let mut bytes_sent = 0;
 
-        match block_on(self.fs.read(ino, fh, offset, size, flags.0, lock).in_current_span()) {
+        match block_on(
+            self.fs
+                .read_with_reader(ino, fh, offset, size, flags.0, lock, req.pid())
+                .in_current_span(),
+        ) {
             Ok(data) => {
                 bytes_sent = data.len();
                 reply.data(&data);

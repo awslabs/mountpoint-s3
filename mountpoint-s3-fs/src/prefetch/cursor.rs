@@ -1,10 +1,9 @@
-use metrics::{counter, histogram};
+use metrics::histogram;
 use mountpoint_s3_client::ObjectClient;
 use tracing::trace;
 
 use crate::checksums::{ChecksummedBytes, ChecksummedBytesBuilder};
 use crate::memory::CursorHandle;
-use crate::metrics::defs::PREFETCH_RESET_STATE;
 use crate::object::ObjectId;
 use crate::sync::{Arc, AsyncMutex, Mutex};
 
@@ -133,13 +132,17 @@ where
             trace!(
                 expected = inner.current_offset,
                 actual = offset,
-                "out-of-order read, resetting prefetch"
+                "read outside the retained stream"
             );
-            counter!(PREFETCH_RESET_STATE).increment(1);
             return Ok(None);
         }
 
         Ok(Some(inner.do_read(self, length).await?))
+    }
+
+    /// Current position, absent after the memory limiter releases this cursor.
+    pub async fn current_offset(&self) -> Option<u64> {
+        self.inner.lock().await.as_ref().map(|inner| inner.current_offset)
     }
 
     pub fn cursor_id(&self) -> CursorId {

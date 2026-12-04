@@ -1,3 +1,5 @@
+// Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
 use std::num::NonZeroUsize;
 
 use common::make_test_filesystem_with_client;
@@ -319,4 +321,49 @@ fn list_empty_response(bucket: &str, prefix: &str) -> String {
     </ListBucketResult>
     "#;
     template.replace("__PREFIX__", prefix).replace("__BUCKET__", bucket)
+}
+
+#[tokio::test]
+async fn interleaved_readers_keep_their_prefetch_streams() {
+    use common::make_test_filesystem_with_in_memory_metadata;
+    use mountpoint_s3_client::mock_client::{MockObject, Operation, ramp_bytes};
+    use mountpoint_s3_client::types::ETag;
+    use mountpoint_s3_fs::S3FilesystemConfig;
+
+    const MIB: usize = 1024 * 1024;
+    const READERS: usize = 8;
+    const STRIDE: usize = 32 * MIB;
+    let (client, fs) = make_test_filesystem_with_in_memory_metadata(
+        "parallel-readers",
+        &Default::default(),
+        S3FilesystemConfig {
+            max_read_streams: READERS,
+            prefetcher_config: mountpoint_s3_fs::prefetch::PrefetcherConfig {
+                max_read_window_size: 2 * MIB,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    client.add_object("checkpoint", MockObject::ramp(17, READERS * STRIDE, ETag::for_tests()));
+    let ino = fs.lookup(INodeNo::ROOT, "checkpoint".as_ref()).await.unwrap().attr.ino;
+    let fh = fs.open(ino, OpenFlags::empty(), 1).await.unwrap().fh;
+    let gets = client.new_counter(Operation::GetObject);
+    for round in 0..16 {
+        for reader in 0..READERS {
+            let offset = reader * STRIDE + round * MIB;
+            let data = fs
+                .read_with_reader(ino, fh, offset as u64, MIB as u32, 0, None, reader as u32 + 1)
+                .await
+                .unwrap();
+            assert_eq!(&data[..], &ramp_bytes(17 + offset, MIB)[..]);
+        }
+    }
+    // Each stream uses one short initial GET and one continuation GET.
+    assert_eq!(
+        gets.count(),
+        2 * READERS as u64,
+        "interleaving restarted sequential GETs"
+    );
+    fs.release(ino, fh, 0, None, true).await.unwrap();
 }
