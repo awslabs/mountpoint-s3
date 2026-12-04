@@ -28,6 +28,8 @@
   * RenameObject requests are labelled `RenameObject`. They used to be labelled `PutObject`.
   * The first-byte latency (`s3.request_first_byte_latency`) runs from handing the request to the HTTP client to receiving the response headers. It now includes connecting when no idle connection is available.
   * The total latency (`s3.request_total_latency`) includes parsing the response, such as the listing of a ListObjectsV2 request.
+* Mountpoint logs its metadata requests under the target `mountpoint_s3_fs::s3::request`: a failed request as `S3 request failed` at the WARN level (DEBUG for HTTP 404), with the operation, HTTP status, S3 error code and request ids. With `--debug`, it also logs when each request starts, finishes or is canceled and when one of its attempts fails and is retried. Successful requests are only logged with `--debug`.
+* `--debug-crt` is renamed `--debug-s3-client`. The old name still works. It enables the debug logs of the libraries that Mountpoint uses, such as the AWS Common Runtime and the AWS SDK for Rust. `--debug` enables the debug logs of Mountpoint only.
 * Mountpoint is now built and packaged on AL2023, but still uses glibc 2.17. The mount-s3.rpm includes a SHA256 digest which is required for certain FIPS enabled operating systems. ([#2045](https://github.com/awslabs/mountpoint-s3/pull/2045))
 * Fix Mountpoint switching to a different AWS credentials source when the one it is using fails. ([#2049](https://github.com/awslabs/mountpoint-s3/pull/2049))
 * Fix the local disk cache (`--cache`) exceeding `--max-cache-size`, or leaving less than 5% of its file system free without `--max-cache-size`, by up to one block per cache write in progress. ([#2041](https://github.com/awslabs/mountpoint-s3/pull/2041))

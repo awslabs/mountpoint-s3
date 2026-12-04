@@ -487,6 +487,7 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
+    use crate::logging::testing::LockedWriter;
     use crate::s3::sdk_client::{SdkClientAuth, SdkClientConfig, build_sdk_client};
 
     const BUCKET: &str = "amzn-s3-demo-bucket";
@@ -940,6 +941,217 @@ mod tests {
         dropped_rx
             .recv_timeout(Duration::from_secs(10))
             .expect("dropping the future should cancel the request");
+    }
+
+    /// Run `f` with a subscriber that records the S3 request logs on this thread, where the tests
+    /// poll the client's futures. Return the result of `f` and the events, one per line, without
+    /// timestamps.
+    fn with_logs<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
+        use tracing_subscriber::layer::SubscriberExt as _;
+
+        let writer = LockedWriter::default();
+        let layer = tracing_subscriber::fmt::layer()
+            .with_ansi(false)
+            .without_time()
+            .with_writer({
+                let writer = writer.clone();
+                move || writer.clone()
+            });
+        let subscriber = tracing_subscriber::registry()
+            .with(tracing_subscriber::EnvFilter::new(
+                "off,mountpoint_s3_fs::s3::request=debug",
+            ))
+            .with(layer);
+        let result = tracing::subscriber::with_default(subscriber, f);
+        (result, writer.get_string().lines().map(str::to_owned).collect())
+    }
+
+    /// Assert that `logs` are the `expected` lines of one request, each given as its level, its
+    /// message and the fields that follow the request's fields `request`. The fields are regular
+    /// expressions. Every line has the same request number.
+    fn assert_logs(logs: &[String], request: &str, expected: &[(&str, &str, &str)]) {
+        assert_eq!(logs.len(), expected.len(), "unexpected logs: {logs:#?}");
+        let mut ids = Vec::new();
+        for (line, (level, message, fields)) in logs.iter().zip(expected) {
+            let pattern = format!(r"^ *{level} mountpoint_s3_fs::s3::request: {message} id=(\d+) {request}{fields}$");
+            let captures = Regex::new(&pattern)
+                .unwrap()
+                .captures(line)
+                .unwrap_or_else(|| panic!("{line:?} doesn't match {pattern:?}"));
+            ids.push(captures[1].to_owned());
+        }
+        ids.dedup();
+        assert_eq!(ids.len(), 1, "the lines should have one request number: {logs:#?}");
+    }
+
+    /// The fields of each operation's requests, after the request number, as a regular expression.
+    fn request_fields(operation: Operation) -> String {
+        match operation {
+            Operation::Head => format!(r#"operation=HeadObject bucket="{BUCKET}" key="key""#),
+            Operation::List => format!(
+                r#"operation=ListObjectsV2 bucket="{BUCKET}" prefix="" delimiter="/" max_keys=1000 continued=false"#
+            ),
+            Operation::Delete => format!(r#"operation=DeleteObject bucket="{BUCKET}" key="key""#),
+            Operation::Rename => format!(r#"operation=RenameObject bucket="{BUCKET}" key="dst" src_key="src""#),
+        }
+    }
+
+    #[test]
+    fn test_request_logs() {
+        let fixture = Fixture::new();
+        fixture.respond(
+            Mock::given(method("HEAD")).respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-length", "5")
+                    .insert_header("last-modified", "Fri, 21 Dec 2012 00:00:00 GMT")
+                    .insert_header("etag", "\"etag\"")
+                    .insert_header("x-amz-request-id", REQUEST_ID)
+                    .insert_header("x-amz-id-2", EXTENDED_REQUEST_ID),
+            ),
+        );
+
+        let (head, logs) = with_logs(|| block_on(fixture.client().head_object(BUCKET, "key")));
+        head.unwrap();
+        let finished = format!(
+            r" attempts=1 duration=\S+ http_status=200 request_id={REQUEST_ID} extended_request_id={}",
+            regex::escape(EXTENDED_REQUEST_ID),
+        );
+        assert_logs(
+            &logs,
+            &request_fields(Operation::Head),
+            &[
+                ("DEBUG", "new request", ""),
+                ("DEBUG", "S3 request finished", &finished),
+            ],
+        );
+    }
+
+    /// A failed request is logged at WARN (DEBUG for HTTP 404) with its HTTP status, S3 error code,
+    /// request ids and error. HeadObject responses have no body: the SDK reports the error code
+    /// `NotFound` for HTTP 404 and no error code for other statuses.
+    #[test_case(Operation::Head, 403, None, None, "WARN"; "head forbidden")]
+    #[test_case(Operation::Head, 404, None, Some("NotFound"), "DEBUG"; "head not found")]
+    #[test_case(Operation::List, 403, Some("AccessDenied"), Some("AccessDenied"), "WARN"; "list access denied")]
+    #[test_case(Operation::Delete, 403, Some("AccessDenied"), Some("AccessDenied"), "WARN"; "delete access denied")]
+    #[test_case(Operation::Rename, 412, Some("PreconditionFailed"), Some("PreconditionFailed"), "WARN"; "rename precondition failed")]
+    fn test_failed_request_logs(
+        operation: Operation,
+        status: u16,
+        code: Option<&str>,
+        logged_code: Option<&str>,
+        level: &str,
+    ) {
+        let fixture = Fixture::new();
+        let response = ResponseTemplate::new(status)
+            .insert_header("x-amz-request-id", REQUEST_ID)
+            .insert_header("x-amz-id-2", EXTENDED_REQUEST_ID);
+        let response = match code {
+            Some(code) => response.set_body_string(error_body(code)),
+            None => response,
+        };
+        fixture.respond(Mock::given(wiremock::matchers::any()).respond_with(response));
+
+        let client = fixture.client();
+        let (result, logs) = with_logs(|| {
+            block_on(async {
+                match operation {
+                    Operation::Head => client.head_object(BUCKET, "key").await.map(|_| ()),
+                    Operation::List => client.list_objects(BUCKET, None, "/", 1000, "").await.map(|_| ()),
+                    Operation::Delete => client.delete_object(BUCKET, "key").await,
+                    Operation::Rename => client.rename_object(BUCKET, "src", "dst", false).await,
+                }
+            })
+        });
+        result.unwrap_err();
+        let error_code = logged_code
+            .map(|code| format!(" error_code={code}"))
+            .unwrap_or_default();
+        let error = match (logged_code, code) {
+            (Some(_), Some(code)) if !matches!(operation, Operation::Head) => format!(" error={code} message"),
+            (Some(_), _) => String::new(),
+            (None, _) => " error=.+".to_owned(),
+        };
+        let failed = format!(
+            r" attempts=1 duration=\S+ http_status={status}{error_code} request_id={REQUEST_ID} extended_request_id={}{error}",
+            regex::escape(EXTENDED_REQUEST_ID),
+        );
+        assert_logs(
+            &logs,
+            &request_fields(operation),
+            &[("DEBUG", "new request", ""), (level, "S3 request failed", &failed)],
+        );
+    }
+
+    /// An attempt that fails and is retried is logged when the retry starts.
+    #[test]
+    fn test_retried_request_logs() {
+        let fixture = Fixture::new();
+        fixture.respond(
+            Mock::given(method("GET"))
+                .respond_with(
+                    ResponseTemplate::new(503)
+                        .insert_header("x-amz-request-id", REQUEST_ID)
+                        .insert_header("x-amz-id-2", EXTENDED_REQUEST_ID)
+                        .set_body_string(error_body("SlowDown")),
+                )
+                .up_to_n_times(1)
+                .with_priority(1),
+        );
+        fixture.respond(
+            Mock::given(method("GET")).respond_with(ResponseTemplate::new(200).set_body_string(format!(
+                "<ListBucketResult><Name>{BUCKET}</Name><IsTruncated>false</IsTruncated></ListBucketResult>"
+            ))),
+        );
+
+        let client = fixture.client();
+        let (list, logs) = with_logs(|| block_on(client.list_objects(BUCKET, None, "/", 1000, "")));
+        list.unwrap();
+        let attempt_failed = format!(
+            r" attempt=1 duration=\S+ http_status=503 error_code=SlowDown request_id={REQUEST_ID} extended_request_id={} error=SlowDown message",
+            regex::escape(EXTENDED_REQUEST_ID),
+        );
+        assert_logs(
+            &logs,
+            &request_fields(Operation::List),
+            &[
+                ("DEBUG", "new request", ""),
+                ("DEBUG", "S3 request attempt failed", &attempt_failed),
+                (
+                    "DEBUG",
+                    "S3 request finished",
+                    r" attempts=2 duration=\S+ http_status=200",
+                ),
+            ],
+        );
+    }
+
+    #[test]
+    fn test_canceled_request_logs() {
+        let fixture = Fixture::new();
+        let (received, received_rx) = mpsc::sync_channel(1);
+        let (dropped, _dropped_rx) = mpsc::sync_channel(1);
+        let http_client = UnresponsiveHttpClient { received, dropped };
+        let sdk_client = fixture.sdk_client();
+        let sdk_client =
+            aws_sdk_s3::Client::from_conf(sdk_client.config().to_builder().http_client(http_client).build());
+        let client = SdkMetadataClient::new(sdk_client, fixture.runtime.handle().clone());
+
+        let ((), logs) = with_logs(|| {
+            let mut request = client.head_object(BUCKET, "key");
+            assert!((&mut request).now_or_never().is_none());
+            received_rx
+                .recv_timeout(Duration::from_secs(10))
+                .expect("the request should be sent");
+            drop(request);
+        });
+        assert_logs(
+            &logs,
+            &request_fields(Operation::Head),
+            &[
+                ("DEBUG", "new request", ""),
+                ("DEBUG", "S3 request canceled", r" attempts=1 duration=\S+"),
+            ],
+        );
     }
 
     #[test_case(r#"ongoing-request="false", expiry-date="Fri, 21 Dec 2012 00:00:00 GMT""#; "from documentation")]

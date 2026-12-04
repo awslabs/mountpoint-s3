@@ -13,6 +13,10 @@ pub mod sdk_metadata_client;
 pub use path::{Bucket, S3Path, S3PathError};
 pub use prefix::{Prefix, PrefixError};
 
+/// The log target of the S3 request logs of the client built by
+/// [build_sdk_client](sdk_client::build_sdk_client).
+pub const REQUEST_LOG_TARGET: &str = "mountpoint_s3_fs::s3::request";
+
 /// The type of S3 we're talking to.
 ///
 /// This enum intentionally doesn't implement PartialEq/Eq. You shouldn't test it directly. Instead,
