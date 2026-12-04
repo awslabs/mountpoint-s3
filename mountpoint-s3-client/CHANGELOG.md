@@ -1,9 +1,13 @@
 ## Unreleased (v0.24.0)
 
+### Breaking changes
+
+* `S3CrtClient::rename_object` and `S3CrtClient::copy_object` now percent-encode the source key. Callers must pass the plain key, as for the destination key: a source key that the caller percent-encoded is encoded twice. Renames and copies of source keys with non-ASCII characters, a newline, a `%` followed by two hexadecimal digits or other special characters used to fail. Some renames renamed another object instead. ([#2077](https://github.com/awslabs/mountpoint-s3/pull/2077))
+
+### Other changes
+
 * Add `EndpointConfig::disable_s3express_session_auth`, which makes the client sign requests to directory buckets with its own credentials instead of S3 Express session credentials, so that it sends no CreateSession requests. ([#2048](https://github.com/awslabs/mountpoint-s3/pull/2048))
 * Update to latest CRT dependencies.
-* Fix `S3CrtClient::rename_object` for source keys with non-ASCII characters, a `%` followed by two hexadecimal digits or a space at the start or end. S3 Express One Zone percent-decodes the `x-amz-rename-source` header, which the client now percent-encodes. Such renames used to fail or rename another object. The source key is the plain key, as the destination key is. A source key that the caller percent-encoded is now encoded twice. ([#2077](https://github.com/awslabs/mountpoint-s3/pull/2077))
-* Fix `S3CrtClient::copy_object` for source keys with non-ASCII characters, a `%` followed by two hexadecimal digits, a space, a tab or characters such as `+`, `#` and `?`. The client now percent-encodes the source key in the `x-amz-copy-source` header and in the source URI that the CRT client looks up before the copy. Such copies used to fail with HTTP 403 or an invalid path error. A source key that the caller percent-encoded is now encoded twice. ([#2077](https://github.com/awslabs/mountpoint-s3/pull/2077))
 
 ## v0.23.0 (November 12, 2026)
 
