@@ -6,6 +6,8 @@ pub mod cache;
 
 pub mod creds;
 
+pub mod http;
+
 #[cfg(feature = "fuse_tests")]
 pub mod fuse;
 

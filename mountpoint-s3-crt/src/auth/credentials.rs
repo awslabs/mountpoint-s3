@@ -19,7 +19,7 @@ use mountpoint_s3_crt_sys::{
     aws_credentials_provider_new_imds, aws_credentials_provider_new_profile, aws_credentials_provider_new_static,
     aws_credentials_provider_profile_options, aws_credentials_provider_release,
     aws_credentials_provider_shutdown_options, aws_credentials_provider_static_options, aws_credentials_release,
-    aws_http_proxy_env_var_type, aws_on_get_credentials_callback_fn, proxy_env_var_settings,
+    aws_on_get_credentials_callback_fn,
 };
 
 use crate::auth::{ErrorCode, auth_library_init};
@@ -142,23 +142,17 @@ impl CredentialsProvider {
     /// Creates the EC2 instance metadata (IMDS) credentials provider, without a cache. It uses
     /// IMDSv2, and falls back to IMDSv1 when the token request fails for any reason but an invalid
     /// request (400), unless [CredentialsProviderImdsOptions::ec2_metadata_v1_disabled] is set.
-    /// Its requests go through the proxy in `HTTP_PROXY`, unless `NO_PROXY` covers the IMDS address.
+    /// It ignores the proxy environment variables: its requests never go through a proxy.
     pub fn new_imds(allocator: &Allocator, options: CredentialsProviderImdsOptions) -> Result<Self, Error> {
         auth_library_init(allocator);
 
-        let proxy_ev_settings = proxy_env_var_settings {
-            env_var_type: aws_http_proxy_env_var_type::AWS_HPEV_ENABLE,
-            ..Default::default()
-        };
         let inner_options = aws_credentials_provider_imds_options {
             bootstrap: options.bootstrap.inner.as_ptr(),
             ec2_metadata_v1_disabled: options.ec2_metadata_v1_disabled,
-            proxy_ev_settings: &raw const proxy_ev_settings,
             ..Default::default()
         };
 
-        // SAFETY: aws_credentials_provider_new_imds acquires a reference to the bootstrap, and reads
-        // the proxy settings only during the call.
+        // SAFETY: aws_credentials_provider_new_imds acquires a reference to the bootstrap.
         let inner =
             unsafe { aws_credentials_provider_new_imds(allocator.inner.as_ptr(), &inner_options).ok_or_last_error()? };
 

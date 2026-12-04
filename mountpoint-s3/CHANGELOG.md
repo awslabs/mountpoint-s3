@@ -19,6 +19,7 @@
   * A role with an STS endpoint but no region sends its STS request to that endpoint. Before, the role failed.
   * `AWS_EC2_METADATA_DISABLED` disables instance metadata only when it is `true`, for credentials and to detect the region and the instance type. Other values, such as `1`, used to disable it and no longer do. `true` now also applies to profiles with `credential_source = Ec2InstanceMetadata`, which used to ignore it.
   * The output of a `credential_process` command must now include `"Version": 1`.
+* A CA bundle (`--ca-bundle` or `AWS_CA_BUNDLE`) fails the mount unless Mountpoint can read every certificate in it. Each certificate's `-----BEGIN CERTIFICATE-----` must start a line. Bundles that join files without a final newline or that indent a certificate used to mount.
 
 ### Other changes
 

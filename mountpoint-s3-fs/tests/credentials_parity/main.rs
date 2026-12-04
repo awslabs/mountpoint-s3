@@ -1,7 +1,7 @@
 //! Credentials parity suite.
 //!
 //! Each scenario sets up an environment (variables, shared files, `--profile`, and stubs for IMDS,
-//! container credentials, STS and the IAM Identity Center portal), signs S3 requests with a
+//! container credentials, STS, the IAM Identity Center portal and a proxy), signs S3 requests with a
 //! credentials chain, and checks what the chain did: the credentials that signed each request, or
 //! the error, and the requests the stubs received. The expected outcome of every scenario is the
 //! CRT chain's behaviour, which Mountpoint uses today.

@@ -1,10 +1,11 @@
 //! The suite's own network and mount namespaces.
 //!
-//! The CRT looks for IMDS at 169.254.169.254 and for container credentials at 169.254.170.2, and
-//! STS is reached by its public host names. In a network namespace of its own, the suite can serve
-//! all of them locally: the loopback interface gets the two link-local addresses, and a bind-mounted
-//! `/etc/hosts` resolves the STS and SSO host names to 127.0.0.1. Nothing outside the namespace is
-//! reachable, so a chain that contacts an unexpected endpoint fails instead of leaving the host.
+//! The CRT looks for IMDS at 169.254.169.254 and for container credentials at 169.254.170.2. EKS
+//! Pod Identity serves container credentials at 169.254.170.23. STS is reached by its public host
+//! names. In a network namespace of its own, the suite can serve all of them locally. The loopback
+//! interface gets the three link-local addresses. A bind-mounted `/etc/hosts` resolves the STS and
+//! SSO host names to 127.0.0.1. Nothing outside the namespace is reachable: a chain that contacts
+//! an unexpected endpoint fails instead of leaving the host.
 //!
 //! Run as root (as in CI), the suite creates the namespaces directly. Run as another user, it also
 //! creates a user namespace in which it is root, which needs unprivileged user namespaces.
@@ -47,11 +48,12 @@ pub fn reexec() -> ExitCode {
     }
 }
 
-/// Bring up the loopback interface with the IMDS and ECS addresses, and resolve the host names in
-/// [TLS_HOSTS] to it. `dir` holds the replacement `/etc/hosts` for as long as the suite runs.
+/// Bring up the loopback interface with the IMDS, ECS and EKS Pod Identity addresses. Resolve the
+/// host names in [TLS_HOSTS] to it, with the replacement `/etc/hosts` in `dir`, which must exist for
+/// as long as the suite runs.
 pub fn configure(dir: &Path) {
     run(Command::new("ip").args(["link", "set", "lo", "up"]));
-    for address in ["169.254.169.254/32", "169.254.170.2/32"] {
+    for address in ["169.254.169.254/32", "169.254.170.2/32", "169.254.170.23/32"] {
         run(Command::new("ip").args(["addr", "add", address, "dev", "lo"]));
     }
     let hosts = dir.join("hosts");

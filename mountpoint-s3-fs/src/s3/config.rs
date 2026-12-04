@@ -275,8 +275,8 @@ impl ClientConfig {
             .initial_read_window(self.part_config.read_size_bytes)
             .user_agent(self.user_agent)
             .memory_pool(memory_pool);
-        if let Some(interfaces) = self.bind {
-            client_config = client_config.network_interface_names(interfaces);
+        if let Some(interfaces) = &self.bind {
+            client_config = client_config.network_interface_names(interfaces.clone());
         }
         if self.requester_pays {
             client_config = client_config.request_payer("requester");
@@ -284,8 +284,8 @@ impl ClientConfig {
         if let Some(owner) = &self.expected_bucket_owner {
             client_config = client_config.bucket_owner(owner);
         }
-        if let Some(tls_config) = self.tls_config {
-            client_config = client_config.tls_config(tls_config);
+        if let Some(tls_config) = &self.tls_config {
+            client_config = client_config.tls_config(tls_config.clone());
         }
         client_config = client_config.max_attempts(max_attempts).retry_quota(retry_quota);
 
@@ -330,9 +330,15 @@ impl ClientConfig {
 
         // From the endpoint configuration of the CRT client, which the bucket check may have
         // moved to the bucket's region.
-        let sdk_client_config = SdkClientConfig::new(client.endpoint_config(), sdk_auth)
+        let mut sdk_client_config = SdkClientConfig::new(client.endpoint_config(), sdk_auth)
             .max_attempts(max_attempts)
             .retry_quota(retry_quota);
+        if let Some(tls_config) = &self.tls_config {
+            sdk_client_config = sdk_client_config.tls_config(tls_config);
+        }
+        if let Some(interfaces) = self.bind {
+            sdk_client_config = sdk_client_config.network_interface_names(interfaces);
+        }
         let sdk_client = build_sdk_client(&sdk_client_config).context("Failed to create the S3 metadata client")?;
         let mut metadata_client = SdkMetadataClient::new(sdk_client, tokio_handle);
         if self.requester_pays {
