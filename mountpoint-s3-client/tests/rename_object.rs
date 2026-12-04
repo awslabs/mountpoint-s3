@@ -1,6 +1,6 @@
 #![cfg(feature = "s3express_tests")]
 
-use mountpoint_s3_client::error::{ObjectClientError, RenameObjectError};
+use mountpoint_s3_client::error::{HeadObjectError, ObjectClientError, RenameObjectError};
 use mountpoint_s3_client::types::ETag;
 use mountpoint_s3_client::types::{
     HeadObjectParams, PutObjectParams, PutObjectSingleParams, RenameObjectParams, RenamePreconditionTypes,
@@ -8,6 +8,7 @@ use mountpoint_s3_client::types::{
 };
 use mountpoint_s3_client::{ObjectClient, PutObjectRequest};
 use mountpoint_s3_crt::checksums::crc64nvme;
+use test_case::test_case;
 use tracing::debug;
 use uuid::Uuid;
 
@@ -46,6 +47,41 @@ async fn simple_rename() {
         .rename_object(&bucket, &source_key, &dest_key, &rename_params)
         .await
         .expect("rename should succeed");
+}
+
+// Rename an object whose key has characters that the client percent-encodes in the rename source.
+#[test_case("a%41b.txt"; "percent escape")]
+#[test_case("é日本.txt"; "non-ASCII")]
+#[test_case("a\tb.txt"; "tab")]
+#[test_case("a\nb.txt"; "newline")]
+#[test_case("a.txt "; "trailing space")]
+#[test_case("a b+c&d=e?f#g.txt"; "other special characters")]
+#[tokio::test]
+async fn rename_special_characters(name: &str) {
+    let (bucket, prefix) = get_test_bucket_and_prefix("rename_special_characters");
+    let client = get_test_client();
+    let source_key = format!("{prefix}{name}");
+    let dest_key = format!("{prefix}renamed {name}");
+
+    client
+        .put_object_single(&bucket, &source_key, &PutObjectSingleParams::new(), b"data")
+        .await
+        .expect("put should succeed");
+
+    client
+        .rename_object(&bucket, &source_key, &dest_key, &RenameObjectParams::new())
+        .await
+        .expect("rename should succeed");
+
+    client
+        .head_object(&bucket, &dest_key, &HeadObjectParams::new())
+        .await
+        .expect("the destination should exist");
+    let result = client.head_object(&bucket, &source_key, &HeadObjectParams::new()).await;
+    assert!(
+        matches!(result, Err(ObjectClientError::ServiceError(HeadObjectError::NotFound))),
+        "the source should no longer exist: {result:?}"
+    );
 }
 
 #[tokio::test]
