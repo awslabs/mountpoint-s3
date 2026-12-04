@@ -2869,6 +2869,7 @@ dependencies = [
  "aws-sdk-s3",
  "aws-smithy-http-client",
  "aws-smithy-runtime-api",
+ "aws-smithy-types",
  "aws-types",
  "base64ct",
  "bitflags",
