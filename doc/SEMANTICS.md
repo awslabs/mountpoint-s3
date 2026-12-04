@@ -213,8 +213,9 @@ but with some limitations:
   * Only sequential writes at the end of the file are allowed. Setting the `O_APPEND` flag on open will enforce this behavior, but is not required by Mountpoint.
   * You cannot append to files that are currently being read, renamed or overwritten.
   * The data is uploaded incrementally to S3 in fixed-size parts (controlled by `--write-part-size`).
-  * Synchronization operations (`fsync`, `fdatasync`) trigger the upload of the appended parts and do allow to continue writing.
+  * Synchronization operations (`fsync`, `fdatasync`) trigger the upload of the appended parts. When the upload succeeds, writing can continue.
   * Parts successfully appended to an object are visible as the whole (appended) object to other S3 clients.
+  * If a synchronization operation or a `close` fails to upload the appended parts, later writes to the same file handle fail. The file then contains only the parts appended before the failure.
 
 `close` also generally completes the upload of the object and reports an error if not successful. However,
 if the file is empty or if `close` is invoked by a different process than the one that originally opened it, 
@@ -343,6 +344,6 @@ Mountpoint provides strong read-after-write consistency for new object creation 
 * A process opens a file with Mountpoint, then replaces the object in your S3 bucket using another client, and then reads from the open file. The process will either read the old data or the read will fail. The process can see the new data by opening the file again.
 * A process replaces an existing object in your S3 bucket using another client, and then queries the object’s metadata with Mountpoint using the `stat` system call. The returned metadata could reflect either the old or new object for up to 1 second after the PutObject request.
 * A process writes a new object to your S3 bucket, using either Mountpoint or another client, and then lists the directory the object is in with Mountpoint. The new object will appear in the list.
-* A process deletes an existing object from your S3 bucket using another client, and then tries to open the object with Mountpoint and read from it. The open operation will fail.
+* A process deletes an existing object from your S3 bucket using another client, and then tries to open the object with Mountpoint and read from it. The open operation will fail. An open with `O_CREAT` for writing creates a new file instead.
 * A process deletes an existing object from your S3 bucket, using either Mountpoint or another client, and then lists the directory the object was previously in with Mountpoint. The object will not appear in the list.
 * A process deletes an existing object from your S3 bucket using another client, and then queries the object’s metadata with Mountpoint using the `stat` system call. The returned metadata could reflect the old object for up to 1 second after the DeleteObject request.
