@@ -3,6 +3,7 @@ use std::os::unix::prelude::OsStrExt;
 
 use mountpoint_s3_crt::http::request_response::Header;
 use mountpoint_s3_crt::s3::client::MetaRequestResult;
+use percent_encoding::percent_encode;
 use tracing::debug;
 use uuid::Uuid;
 
@@ -10,7 +11,7 @@ use crate::object_client::{
     ObjectClientResult, RenameObjectError, RenameObjectParams, RenameObjectResult, RenamePreconditionTypes,
 };
 
-use super::{QueryFragment, S3CrtClient, S3Operation, S3RequestError};
+use super::{QueryFragment, S3CrtClient, S3Operation, S3RequestError, URLENCODE_PATH_FRAGMENT};
 
 impl S3CrtClient {
     pub(super) async fn rename_object(
@@ -36,8 +37,10 @@ impl S3CrtClient {
             message
                 .set_request_path_and_query(&key, QueryFragment::Action(RENAME_QUERY_PARAM))
                 .map_err(S3RequestError::construction_failure)?;
+            // S3 percent-decodes the rename source to get the source key.
+            let rename_source = percent_encode(src_key.as_bytes(), URLENCODE_PATH_FRAGMENT).to_string();
             message
-                .set_header(&Header::new(RENAME_SOURCE_HEADER, src_key))
+                .set_header(&Header::new(RENAME_SOURCE_HEADER, rename_source))
                 .expect("failed to set rename source key header");
 
             if let Some(src_etag) = &params.if_source_match {

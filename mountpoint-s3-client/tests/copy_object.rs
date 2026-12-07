@@ -8,6 +8,7 @@ use common::*;
 use mountpoint_s3_client::config::{S3ClientAuthConfig, S3ClientConfig};
 use mountpoint_s3_client::error::{CopyObjectError, ObjectClientError};
 use mountpoint_s3_client::{ObjectClient, S3CrtClient};
+use test_case::test_case;
 
 #[tokio::test]
 async fn test_copy_objects() {
@@ -40,6 +41,44 @@ async fn test_copy_objects() {
         .send()
         .await
         .expect("copied object should exist");
+}
+
+// Copy an object whose key has characters that the client percent-encodes in the copy source.
+#[test_case("a%41b.txt"; "percent escape")]
+#[test_case("é日本.txt"; "non-ASCII")]
+#[test_case("a\tb.txt"; "tab")]
+#[test_case("a\nb.txt"; "newline")]
+#[test_case("a.txt "; "trailing space")]
+#[test_case("a b+c&d=e?f#g.txt"; "other special characters")]
+#[tokio::test]
+async fn test_copy_object_special_characters(name: &str) {
+    let sdk_client = get_test_sdk_client().await;
+    let (bucket, prefix) = get_test_bucket_and_prefix("test_copy_object_special_characters");
+    let key = format!("{prefix}{name}");
+    sdk_client
+        .put_object()
+        .bucket(&bucket)
+        .key(&key)
+        .body(ByteStream::from(Bytes::from_static(b"data")))
+        .send()
+        .await
+        .unwrap();
+
+    let client: S3CrtClient = get_test_client();
+    let copy_key = format!("{prefix}copied {name}");
+    client
+        .copy_object(&bucket, &key, &bucket, &copy_key, &Default::default())
+        .await
+        .expect("copy_object operation should succeed");
+
+    let head = sdk_client
+        .head_object()
+        .bucket(&bucket)
+        .key(&copy_key)
+        .send()
+        .await
+        .expect("copied object should exist");
+    assert_eq!(head.content_length(), Some(4));
 }
 
 #[tokio::test]
