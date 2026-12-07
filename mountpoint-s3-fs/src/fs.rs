@@ -1597,19 +1597,24 @@ mod tests {
             .expect("the opener's close should succeed");
     }
 
-    /// A file system over a client that fails to complete the first upload. Returns it with the entry
-    /// of a file before a write handle wrote it. A `flush` from a process other than the opener left
-    /// the upload of the handle pending.
-    async fn setup_pending_upload_that_fails(
+    /// A file system over a client that fails to complete the first upload if `upload_fails`. Returns
+    /// it with the entry of a file before a write handle wrote it. A `flush` from a process other than
+    /// the opener left the upload of the handle pending.
+    async fn setup_pending_upload(
         test_name: &str,
         file: TestFile,
+        upload_fails: bool,
     ) -> (
         S3Filesystem<Arc<CountdownFailureClient<MockClient>>>,
         Entry,
         fuser::FileHandle,
     ) {
-        // The upload writes the data once, then completes. Fail the completion.
-        let put_failures = HashMap::from([(1, Ok((2, MockClientError("put failed".into()))))]);
+        let put_failures = if upload_fails {
+            // The upload writes the data once, then completes. Fail the completion.
+            HashMap::from([(1, Ok((2, MockClientError("put failed".into()))))])
+        } else {
+            HashMap::new()
+        };
         let client = setup_mock_client(test_name);
         let failing_client = Arc::new(countdown_failure_client(
             client.clone(),
@@ -1622,6 +1627,7 @@ mod tests {
             failing_client,
             client.mock_bucket(),
             S3FilesystemConfig {
+                allow_delete: true,
                 allow_overwrite: true,
                 ..Default::default()
             },
@@ -1683,7 +1689,7 @@ mod tests {
     #[tokio::test]
     async fn test_open_after_failed_pending_upload(mode: ReadWriteMode, file: TestFile) {
         let test_name = "test_open_after_failed_pending_upload";
-        let (fs, entry, fh) = setup_pending_upload_that_fails(test_name, file).await;
+        let (fs, entry, fh) = setup_pending_upload(test_name, file, true).await;
         let ino = entry.attr.ino;
 
         let result = fs.open(ino, open_flags(mode), 0).await;
@@ -1712,7 +1718,7 @@ mod tests {
     #[tokio::test]
     async fn test_open_waiting_for_failed_fsync(mode: ReadWriteMode) {
         let test_name = "test_open_waiting_for_failed_fsync";
-        let (fs, entry, fh) = setup_pending_upload_that_fails(test_name, TestFile::Existing).await;
+        let (fs, entry, fh) = setup_pending_upload(test_name, TestFile::Existing, true).await;
         let ino = entry.attr.ino;
 
         // Hold the write handle. The open then waits for its pending upload until `fsync` has taken
@@ -1734,6 +1740,139 @@ mod tests {
             .expect("open should succeed after the pending upload failed")
             .fh;
         assert_new_handle_works(&fs, &entry, new_fh, mode).await;
+    }
+
+    /// While an open waits for the pending upload of a write handle, another file is renamed onto the
+    /// file. The rename waits for the upload too, then replaces the file. The opener of the write
+    /// handle sees no failure, because the data is in S3.
+    #[tokio::test]
+    async fn test_rename_onto_file_with_pending_upload() {
+        let test_name = "test_rename_onto_file_with_pending_upload";
+        let (fs, entry, fh) = setup_pending_upload(test_name, TestFile::New, false).await;
+        let ino = entry.attr.ino;
+        let (dir_ino, _) = lookup_dir_and_file(test_name, &fs).await;
+        let (src_name, dst_name) = (format!("{test_name}1.txt"), format!("{test_name}2.txt"));
+
+        // Hold the write handle. The open and the rename then wait for its pending upload.
+        let handle = fs.file_handles.read().await.get(&fh).cloned().unwrap();
+        let handle_state = handle.state.lock().await;
+        let mut open = pin!(fs.open(ino, OpenFlags::empty(), 0));
+        assert!(
+            poll!(&mut open).is_pending(),
+            "the open should wait for the pending upload"
+        );
+        let mut rename = pin!(fs.rename(
+            dir_ino,
+            src_name.as_ref(),
+            dir_ino,
+            dst_name.as_ref(),
+            RenameFlags::empty()
+        ));
+        assert!(
+            poll!(&mut rename).is_pending(),
+            "the rename should wait for the pending upload"
+        );
+        drop(handle_state);
+
+        let (open_result, rename_result) = futures::join!(open, rename);
+        open_result.expect("open should succeed after the upload");
+        rename_result.expect("rename should succeed after the upload");
+        fs.flush(ino, fh, fuser::LockOwner(0), 0)
+            .await
+            .expect("closing the file should succeed after the upload");
+    }
+
+    /// A rename that may not replace an existing file fails without completing the file's pending
+    /// upload. The writer can still write.
+    #[tokio::test]
+    async fn test_rename_noreplace_onto_file_with_pending_upload() {
+        let test_name = "test_rename_noreplace_onto_file_with_pending_upload";
+        let (fs, entry, fh) = setup_pending_upload(test_name, TestFile::New, false).await;
+        let ino = entry.attr.ino;
+        let (dir_ino, _) = lookup_dir_and_file(test_name, &fs).await;
+
+        let err = fs
+            .rename(
+                dir_ino,
+                format!("{test_name}1.txt").as_ref(),
+                dir_ino,
+                format!("{test_name}2.txt").as_ref(),
+                RenameFlags::RENAME_NOREPLACE,
+            )
+            .await
+            .expect_err("rename should fail because the destination exists");
+        assert_eq!(i32::from(err.to_errno()), libc::EEXIST);
+        fs.write(
+            ino,
+            fh,
+            APPENDED_CONTENT.len() as u64,
+            APPENDED_CONTENT,
+            fuser::WriteFlags::empty(),
+            0,
+            None,
+        )
+        .await
+        .expect("the writer should still write");
+    }
+
+    /// A rename of a file whose upload is pending completes the upload, then renames the uploaded file.
+    #[tokio::test]
+    async fn test_rename_file_with_pending_upload() {
+        let test_name = "test_rename_file_with_pending_upload";
+        let (fs, entry, fh) = setup_pending_upload(test_name, TestFile::Existing, false).await;
+        let (dir_ino, _) = lookup_dir_and_file(test_name, &fs).await;
+        let dst_name = format!("{test_name}3.txt");
+
+        fs.rename(
+            dir_ino,
+            format!("{test_name}1.txt").as_ref(),
+            dir_ino,
+            dst_name.as_ref(),
+            RenameFlags::empty(),
+        )
+        .await
+        .expect("rename should succeed after the upload");
+        let renamed = fs.lookup(dir_ino, dst_name.as_ref()).await.unwrap();
+        assert_eq!(renamed.attr.size, APPENDED_CONTENT.len() as u64);
+        let err = fs
+            .write(
+                entry.attr.ino,
+                fh,
+                APPENDED_CONTENT.len() as u64,
+                APPENDED_CONTENT,
+                fuser::WriteFlags::empty(),
+                0,
+                None,
+            )
+            .await
+            .expect_err("the rename should invalidate the writer");
+        assert_eq!(i32::from(err.to_errno()), libc::EBADF);
+        fs.flush(entry.attr.ino, fh, fuser::LockOwner(0), 0)
+            .await
+            .expect("closing the file should succeed after the upload");
+    }
+
+    /// An unlink of a file whose upload is pending completes the upload, then deletes the file. The
+    /// opener's `close` reports whether the upload failed.
+    #[test_case(false; "upload succeeds")]
+    #[test_case(true; "upload fails")]
+    #[tokio::test]
+    async fn test_unlink_file_with_pending_upload(upload_fails: bool) {
+        let test_name = "test_unlink_file_with_pending_upload";
+        let (fs, entry, fh) = setup_pending_upload(test_name, TestFile::Existing, upload_fails).await;
+        let (dir_ino, _) = lookup_dir_and_file(test_name, &fs).await;
+        let name = format!("{test_name}1.txt");
+
+        fs.unlink(dir_ino, name.as_ref())
+            .await
+            .expect("unlink should succeed after the upload");
+        let result = fs.flush(entry.attr.ino, fh, fuser::LockOwner(0), 0).await;
+        assert_eq!(result.is_err(), upload_fails, "close should report a failed upload");
+        let err = fs
+            .lookup(dir_ino, name.as_ref())
+            .await
+            .expect_err("the file should be deleted");
+        assert_eq!(i32::from(err.to_errno()), libc::ENOENT);
     }
 
     async fn setup_file<Client>(test_name: &str, fs: &S3Filesystem<Client>) -> Entry
@@ -1776,13 +1915,15 @@ mod tests {
         setup_fs_with_client(client.clone(), client.mock_bucket(), fs_config)
     }
 
-    /// A mock client for the bucket of the tests, with a 15-byte object at `dir1/{test_name}1.txt`.
+    /// A mock client for the bucket of the tests, which supports rename, with a 15-byte object at
+    /// `dir1/{test_name}1.txt`.
     fn setup_mock_client(test_name: &str) -> MockClient {
         let client = MockClient::config()
             .bucket("bucket")
             .enable_backpressure(true)
             .initial_read_window_size(1024 * 1024)
             .part_size(1024 * 1024)
+            .enable_rename(true)
             .build();
         // Create "dir1" in the client to avoid creating it locally
         client.add_object(

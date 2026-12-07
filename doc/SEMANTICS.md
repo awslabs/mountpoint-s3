@@ -220,7 +220,7 @@ but with some limitations:
 `close` also generally completes the upload of the object and reports an error if not successful. However,
 if the file is empty or if `close` is invoked by a different process than the one that originally opened it, 
 `close` returns immediately and the upload is only completed asynchronously _after_ the last reference to the
-file is closed or when a new handle is opened to read/write to the file. 
+file is closed, or when the file is opened, renamed or deleted, or another file is renamed onto it. 
 These exceptions allow Mountpoint to support common usage patterns seen in tools like `dd`, `touch`, or in shell redirection, that hold multiple references to an open file and keep writing to one after closing another.
 
 Space allocation operations (`fallocate`, `posix_fallocate`) are not supported.
@@ -237,11 +237,11 @@ However, if the file is empty, or if `close` is invoked by a different process t
 `close` returns immediately and the upload is only completed asynchronously _after_ the last reference to the file is closed.
 This is done to support common usage patterns that hold multiple references to an open file and keep writing to one after closing another.
 
-In cases where `close` deferred the upload, a subsequent new call to `open` (for reading or writing) on the same file will ensure that the upload to S3 is completed before proceeding.
-If that upload fails, the `open` sees the file as it was last uploaded. A new file that was never uploaded no longer exists. A `close` or `fsync` on the remaining references to the original writer reports the error.
-Duplicate references to the original writer will be invalidated by a new `open`, and any subsequent writes to them will start to fail (with the `EBADF: file handle has been invalidated by a newer handle opened` error).
+In cases where `close` deferred the upload, a subsequent new call to `open` (for reading or writing), `rename` or delete of the same file, or a `rename` onto it, will ensure that the upload to S3 is completed before proceeding.
+If that upload fails, the operation sees the file as it was last uploaded. A new file that was never uploaded no longer exists. A `close` or `fsync` on the remaining references to the original writer reports the error.
+Duplicate references to the original writer will be invalidated by any of these operations, and any subsequent writes to them will start to fail (with the `EBADF: file handle has been invalidated by a newer handle opened` error).
 
-However, a `write` to a duplicate reference after the original `close`, but __before__ a new `open`, will succeed, marking the writer as still active. `open` requests for a reader/writer will return an `EPERM` error, since the file is already being written to.
+However, a `write` to a duplicate reference after the original `close`, but __before__ any of these operations, will succeed, marking the writer as still active. `open` requests for a reader/writer, `rename` and delete requests will return an `EPERM` error, since the file is already being written to.
 
 An `open` for writing request made for a file once _all_ its existing readers are closed will invalidate the duplicate references to the previous readers, and any subsequent reads to them will start to fail (with the `EBADF: file handle has been invalidated by a newer handle opened` error).
 
@@ -258,6 +258,7 @@ the following behavior:
 
 * For files not yet committed to S3 or those being renamed, the client does not permit `unlink` operations.
 * The file should be closed and thus committed to S3, at which point an `unlink` can be performed on the remote file.
+* If `close` deferred the upload of the file (see [Close and re-open](#close-and-re-open)), the `unlink` first completes the upload.
 * For files already committed to S3, the client _immediately_ deletes the corresponding object from S3,
   and removes the file from its directory.
 * If there are still open file handles to the file, future reads to them may eventually fail.
@@ -304,6 +305,7 @@ On Amazon S3 directory buckets in S3 Express One Zone, renaming individual files
   at mount time and the system call does not specify the `RENAME_NOREPLACE` flag.
 * For files currently open for writing or not yet committed to S3, the client does not permit `rename` or `renameat2` operations.
   Similarly, if the destination file of a rename operation is open for writing or not yet committed to S3, the rename will be rejected.
+* If `close` deferred the upload of the file or of the destination (see [Close and re-open](#close-and-re-open)), the rename first completes the upload.
 * For files not open for writing, the client _immediately_ renames the corresponding S3 object,
   and moves the file in the local file system representation.
 * Mountpoint does not support `rename` or `renameat2` where `RENAME_EXCHANGE` is specified, as exchanging two objects is not supported by Amazon S3.

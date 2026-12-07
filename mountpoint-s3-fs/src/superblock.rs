@@ -140,9 +140,14 @@ pub struct PendingRenameGuard<'a> {
 }
 
 impl<'a> PendingRenameGuard<'a> {
-    /// Take an inode and, if (and only if) currently in Remote state, transition into `PendingRename`.
+    /// Take an inode and, if (and only if) currently in Remote state without a pending upload,
+    /// transition into `PendingRename`.
     fn try_transition(inode: &'a Inode) -> Result<Self, InodeError> {
         let mut locked = inode.get_mut_inode_state()?;
+        // A file with a pending upload is still being written.
+        if locked.pending_upload_hook.is_some() {
+            return Err(InodeError::RenameNotPermittedWhileWriting(inode.err()));
+        }
         match locked.write_status {
             WriteStatus::LocalUnopened | WriteStatus::LocalOpenForWriting | WriteStatus::PendingRename => {
                 return Err(InodeError::RenameNotPermittedWhileWriting(inode.err()));
@@ -343,6 +348,26 @@ impl<OC: MetadataClient> Superblock<OC> {
         Ok(handle_id)
     }
 
+    /// Wait for the pending upload of `inode`, if any, to complete. The wait first removes an inactive
+    /// writer and makes the file remote. The writer can then no longer write. A failed upload is only
+    /// logged: the file is then as it was last uploaded.
+    async fn wait_for_pending_upload(&self, inode: &Inode) -> Result<(), InodeError> {
+        let hook = {
+            let mut locked_inode = inode.get_mut_inode_state()?;
+            let Some(hook) = locked_inode.pending_upload_hook.clone() else {
+                return Ok(());
+            };
+            if self.inner.open_handles.try_remove_inactive_writer(&locked_inode) {
+                locked_inode.write_status = WriteStatus::Remote;
+            }
+            hook
+        };
+        if let Err(err) = hook.wait_for_completion().await {
+            warn!(?err, ino = ?inode.ino(), "pending upload failed");
+        }
+        Ok(())
+    }
+
     /// Prepare for an inode to be read.
     /// Configure the inode state to be read-ready, track the new reader in the inode's handles_map,
     /// and return the reference to any pending upload of data to S3 for the inode.
@@ -459,9 +484,6 @@ impl<OC: MetadataClient + Clone> Metablock for Superblock<OC> {
         if src_inode.kind() == InodeKind::Directory {
             return Err(InodeError::CannotRenameDirectory(src_inode.err()));
         }
-        // Check write status from source and set to PendingRename
-        let mut src_status_guard = PendingRenameGuard::try_transition(&src_inode)?;
-
         let dest_inode = self
             .inner
             .lookup_by_name(
@@ -472,19 +494,26 @@ impl<OC: MetadataClient + Clone> Metablock for Superblock<OC> {
             .await
             .ok()
             .map(|looked_up| looked_up.inode);
-        // Check if destination exists and transition to `PendingRename` state if possible.
+        if let Some(inode) = &dest_inode
+            && !allow_overwrite
+        {
+            return Err(InodeError::RenameDestinationExists {
+                dest_key: self.inner.full_key_for_inode(inode).to_string(),
+                src_inode: src_inode.err(),
+            });
+        }
+        // Complete pending uploads once the destination check has passed: a rename that fails it
+        // leaves both files untouched.
+        self.wait_for_pending_upload(&src_inode).await?;
+        if let Some(inode) = &dest_inode {
+            self.wait_for_pending_upload(inode).await?;
+        }
+        // Check write status from source and set to PendingRename
+        let mut src_status_guard = PendingRenameGuard::try_transition(&src_inode)?;
+        // Transition the destination to `PendingRename` state if possible.
         let dest_status_guard = dest_inode
             .as_ref()
-            .map(|inode| {
-                if !allow_overwrite {
-                    return Err(InodeError::RenameDestinationExists {
-                        dest_key: self.inner.full_key_for_inode(inode).to_string(),
-                        src_inode: src_inode.err(),
-                    });
-                }
-
-                PendingRenameGuard::try_transition(inode)
-            })
+            .map(PendingRenameGuard::try_transition)
             .transpose()?;
 
         let src_key = self.inner.full_key_for_inode(&src_inode);
@@ -682,9 +711,14 @@ impl<OC: MetadataClient + Clone> Metablock for Superblock<OC> {
         if inode.kind() == InodeKind::Directory {
             return Err(InodeError::IsDirectory(inode.err()));
         }
+        self.wait_for_pending_upload(&inode).await?;
 
         let write_status = {
             let inode_state = inode.get_inode_state()?;
+            // A file with a pending upload is still being written.
+            if inode_state.pending_upload_hook.is_some() {
+                return Err(InodeError::UnlinkNotPermittedWhileWriting(inode.err()));
+            }
             inode_state.write_status
         };
 
