@@ -1,142 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796659936458,
+  "lastUpdate": 1796667480163,
   "repoUrl": "https://github.com/awslabs/mountpoint-s3",
   "entries": {
     "Throughput Benchmark - Peak Memory Usage (S3 Express One Zone, Memory-Limited)": [
-      {
-        "commit": {
-          "author": {
-            "email": "49699333+dependabot[bot]@users.noreply.github.com",
-            "name": "dependabot[bot]",
-            "username": "dependabot[bot]"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": false,
-          "id": "19aade0f4a0be86113e22cd9f2ed9fe988550747",
-          "message": "Bump taiki-e/install-action from 2.87.32 to 2.89.1 (#2028)\n\nBumps\n[taiki-e/install-action](https://github.com/taiki-e/install-action) from\n2.87.32 to 2.89.1.\n<details>\n<summary>Release notes</summary>\n<p><em>Sourced from <a\nhref=\"https://github.com/taiki-e/install-action/releases\">taiki-e/install-action's\nreleases</a>.</em></p>\n<blockquote>\n<h2>2.89.1</h2>\n<ul>\n<li>\n<p>Install <code>ld.mold</code> symlink when installing\n<code>mold</code> on Linux. Previously, only <code>mold</code> binary\nwas installed. (<a\nhref=\"https://redirect.github.com/taiki-e/install-action/pull/2050\">#2050</a>,\nthanks <a\nhref=\"https://github.com/FirelightFlagboy\"><code>@​FirelightFlagboy</code></a>)</p>\n</li>\n<li>\n<p>Update <code>parse-dockerfile@latest</code> to 0.1.9.</p>\n</li>\n<li>\n<p>Update <code>parse-changelog@latest</code> to 0.6.18.</p>\n</li>\n<li>\n<p>Update <code>cargo-minimal-versions@latest</code> to 0.1.38.</p>\n</li>\n<li>\n<p>Update <code>cargo-hack@latest</code> to 0.6.46.</p>\n</li>\n</ul>\n<h2>2.89.0</h2>\n<ul>\n<li>\n<p>Support <code>yq</code>. (<a\nhref=\"https://redirect.github.com/taiki-e/install-action/pull/2036\">#2036</a>,\nthanks <a\nhref=\"https://github.com/FirelightFlagboy\"><code>@​FirelightFlagboy</code></a>)</p>\n</li>\n<li>\n<p>Support <code>mold</code>. (<a\nhref=\"https://redirect.github.com/taiki-e/install-action/pull/2044\">#2044</a>,\nthanks <a\nhref=\"https://github.com/FirelightFlagboy\"><code>@​FirelightFlagboy</code></a>)</p>\n</li>\n<li>\n<p>Fix an error when old cargo-binstall had already been installed at\nnon-standard location. (<a\nhref=\"https://redirect.github.com/taiki-e/install-action/pull/2048\">#2048</a>)</p>\n</li>\n<li>\n<p>Update <code>wasm-tools@latest</code> to 1.263.0.</p>\n</li>\n<li>\n<p>Update <code>wasm-pack@latest</code> to 0.15.1.</p>\n</li>\n<li>\n<p>Update <code>wasm-bindgen@latest</code> to 0.2.130.</p>\n</li>\n<li>\n<p>Update <code>vacuum@latest</code> to 0.36.1.</p>\n</li>\n<li>\n<p>Update <code>prek@latest</code> to 0.5.9.</p>\n</li>\n<li>\n<p>Update <code>mise@latest</code> to 2026.10.25.</p>\n</li>\n<li>\n<p>Update <code>kingfisher@latest</code> to 2.16.0.</p>\n</li>\n<li>\n<p>Update <code>cargo-binstall@latest</code> to 1.26.2.</p>\n</li>\n</ul>\n<h2>2.88.1</h2>\n<ul>\n<li>\n<p>Update <code>wasmtime@latest</code> to 50.0.1.</p>\n</li>\n<li>\n<p>Update <code>vacuum@latest</code> to 0.36.0.</p>\n</li>\n<li>\n<p>Update <code>tombi@latest</code> to 1.9.8.</p>\n</li>\n<li>\n<p>Update <code>mise@latest</code> to 2026.10.23.</p>\n</li>\n<li>\n<p>Update <code>kingfisher@latest</code> to 2.15.0.</p>\n</li>\n<li>\n<p>Update <code>espup@latest</code> to 0.19.0.</p>\n</li>\n<li>\n<p>Update <code>deepsource@latest</code> to 0.10.2.</p>\n</li>\n<li>\n<p>Update <code>biome@latest</code> to 2.6.4.</p>\n</li>\n</ul>\n<!-- raw HTML omitted -->\n</blockquote>\n<p>... (truncated)</p>\n</details>\n<details>\n<summary>Commits</summary>\n<ul>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/682ce6c3c696a4cd5168a05f98e51aa02b877941\"><code>682ce6c</code></a>\nRelease 2.89.1</li>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/0d9077fcb6e81df0a88ab9271028fb5e92d08f51\"><code>0d9077f</code></a>\nUpdate changelog</li>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/ad358d449d89d465b6257a630f6b390216287f27\"><code>ad358d4</code></a>\nAdd missing bin <code>ld.mold</code> (<a\nhref=\"https://redirect.github.com/taiki-e/install-action/issues/2050\">#2050</a>)</li>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/353b306589491a9b1a29fad27af80008d6c5f790\"><code>353b306</code></a>\nUpdate vacuum manifest</li>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/e1a0ce81ae2c0b2940fa5bce1bb79605b22723ef\"><code>e1a0ce8</code></a>\nUpdate syft manifest</li>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/2a3464cd4b7debd4f1a129a3fcb4bcd54bf8bd96\"><code>2a3464c</code></a>\nUpdate release-plz manifest</li>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/5f1e428a2af15b0861239c953f2fd29b7afc6ccf\"><code>5f1e428</code></a>\nUpdate <code>parse-dockerfile@latest</code> to 0.1.9</li>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/96f9ee39b02b7d8380b3a00fd947ca8fa6d698ef\"><code>96f9ee3</code></a>\nUpdate <code>parse-changelog@latest</code> to 0.6.18</li>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/75d961f4a7fca5eaedda9bddd7d95cb4bc39aa2b\"><code>75d961f</code></a>\nUpdate kache manifest</li>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/202fd96ad6091c6d22356e6ec36ed1e75feca1c9\"><code>202fd96</code></a>\nUpdate <code>cargo-minimal-versions@latest</code> to 0.1.38</li>\n<li>Additional commits viewable in <a\nhref=\"https://github.com/taiki-e/install-action/compare/v2.87.32...v2.89.1\">compare\nview</a></li>\n</ul>\n</details>\n<br />\n\n\n[![Dependabot compatibility\nscore](https://dependabot-badges.githubapp.com/badges/compatibility_score?dependency-name=taiki-e/install-action&package-manager=github_actions&previous-version=2.87.32&new-version=2.89.1)](https://docs.github.com/en/github/managing-security-vulnerabilities/about-dependabot-security-updates#about-compatibility-scores)\n\nDependabot will resolve any conflicts with this PR as long as you don't\nalter it yourself. You can also trigger a rebase manually by commenting\n`@dependabot rebase`.\n\n[//]: # (dependabot-automerge-start)\n[//]: # (dependabot-automerge-end)\n\n---\n\n<details>\n<summary>Dependabot commands and options</summary>\n<br />\n\nYou can trigger Dependabot actions by commenting on this PR:\n- `@dependabot rebase` will rebase this PR\n- `@dependabot recreate` will recreate this PR, overwriting any edits\nthat have been made to it\n- `@dependabot show <dependency name> ignore conditions` will show all\nof the ignore conditions of the specified dependency\n- `@dependabot ignore this major version` will close this PR and stop\nDependabot creating any more for this major version (unless you reopen\nthe PR or upgrade to it yourself)\n- `@dependabot ignore this minor version` will close this PR and stop\nDependabot creating any more for this minor version (unless you reopen\nthe PR or upgrade to it yourself)\n- `@dependabot ignore this dependency` will close this PR and stop\nDependabot creating any more for this dependency (unless you reopen the\nPR or upgrade to it yourself)\n\n\n</details>\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
-          "timestamp": "2026-11-10T12:25:50Z",
-          "tree_id": "98cdd4fb25ad2a26c3fe70e51d6ad0b3d50adb71",
-          "url": "https://github.com/awslabs/mountpoint-s3/commit/19aade0f4a0be86113e22cd9f2ed9fe988550747"
-        },
-        "date": 1794325633145,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "mix_1r4w",
-            "value": 478.2421875,
-            "unit": "MiB"
-          },
-          {
-            "name": "mix_2r2w",
-            "value": 472.83203125,
-            "unit": "MiB"
-          },
-          {
-            "name": "mix_4r1w",
-            "value": 454.4375,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_4t_direct",
-            "value": 61.85546875,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_4t_direct_small",
-            "value": 95.046875,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_4t",
-            "value": 64.78515625,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_4t_small",
-            "value": 94.21875,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_direct",
-            "value": 52.515625,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_direct_small",
-            "value": 62.1171875,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read",
-            "value": 53.98046875,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_small",
-            "value": 69.61328125,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_4t_direct",
-            "value": 434.0390625,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_4t_direct_small",
-            "value": 85.31640625,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_4t",
-            "value": 434.21484375,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_4t_small",
-            "value": 86.73046875,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_direct",
-            "value": 330.82421875,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_direct_small",
-            "value": 51.265625,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read",
-            "value": 330.98828125,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_skip_17m",
-            "value": 331.9296875,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_small",
-            "value": 51.890625,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_write_direct",
-            "value": 428.17578125,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_write",
-            "value": 278.20703125,
-            "unit": "MiB"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -4019,6 +3885,140 @@ window.BENCHMARK_DATA = {
           {
             "name": "seq_write",
             "value": 277.0234375,
+            "unit": "MiB"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "20302932+yerzhan7@users.noreply.github.com",
+            "name": "Yerzhan Mazhkenov",
+            "username": "yerzhan7"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "51be59cbb8b550efb412ab0da56dc23e1a7269e6",
+          "message": "Update CRT submodules to latest releases (#2087)\n\nUpdate the CRT submodules to the latest releases:\n\n* `aws-c-common` `v1.0.5` -> `v1.0.7`\n* `aws-c-http` `v1.3.0` -> `v1.3.1`\n* `aws-c-io` `v1.1.2` -> `v1.1.4`\n* `aws-c-s3` `v1.5.2` -> `v1.5.3`\n* `s2n-tls` `v1.7.14` -> `v1.7.15`\n\nAll other submodules are already at their latest release.\n\n### Does this change impact existing behavior?\n\nNo breaking changes. Changes in behavior:\n- Multipart uploads to SSE-KMS, DSSE-KMS or SSE-C encrypted objects,\nincluding through the bucket's default encryption, no longer give up on\na part after the UploadPart first-byte timeout and upload it again,\nwhich could make the upload fail with `InvalidPart`\n(awslabs/aws-c-s3#738, the cause identified in #1699). A stalled part in\nthese uploads now waits for the CRT's throughput monitor instead of\nbeing re-sent early.\n- HTTP/1.1 responses with neither `Content-Length` nor\n`Transfer-Encoding` are now read until the server closes the connection,\ninstead of completing with an empty body (awslabs/aws-c-http#550). S3,\nIMDS and the credential endpoints always send one of these headers.\n\nThe new `aws-c-s3` also strips `If-Match` from multipart upload\nrequests. Among uploads, `mountpoint-s3-client` only sets `If-Match` on\nsingle PutObject requests, which use the `DEFAULT` meta request type, so\nthis change does not affect it (unless a caller passes `If-Match` in\n`PutObjectParams::custom_headers`, which S3 rejected with 501 on\nmultipart uploads anyway).\n\nThe compressed `mountpoint-s3-crt-sys` crate is 9.57MiB, within the\n10MiB crates.io limit.\n\n### Does this change need a changelog entry? Does it require a version\nchange?\n\nNo. The unreleased sections of `mountpoint-s3-crt-sys` (v0.18.1),\n`mountpoint-s3-crt` (v0.18.0) and `mountpoint-s3-client` (v0.24.0)\nalready include \"Update to latest CRT dependencies.\" and the version\nbumps since the v1.25.0 release.\n\n<details>\n  <summary>Full CRT changelog:</summary>\n\n```\nSubmodule mountpoint-s3-crt-sys/crt/aws-c-common 45e930738..cbff09898:\n  > chore(release): patch-update to VERSION - 1.0.7\n  > allow other writers when aws_fopen opens a file read-only on Windows (#1322)\n  > Reject UTF-8 codepoints above U+10FFFF  (#1320)\n  > Add a check for missing NUMA function (#1321)\n  > chore(release): patch-update to VERSION - 1.0.6\n  > Windows build failure (#1311)\n  > Helper script update (#1310)\n  > Fix LTO build failure caused by signature mismatch in AVX2 base64 encoder (#1309)\n  > updating macos runner (#1308)\nSubmodule mountpoint-s3-crt-sys/crt/aws-c-http f97e6cfeb..677d827be:\n  > chore(release): patch-update to VERSION - 1.3.1\n  > Fix unkown length response (#550)\nSubmodule mountpoint-s3-crt-sys/crt/aws-c-io eac372568..250131216:\n  > chore(release): patch-update to VERSION - 1.1.4\n  > nw_socket: cancel a failed connection that is closing, and stop rescheduling failed receives (#865)\n  > chore(release): patch-update to VERSION - 1.1.3\n  > Fix crash in nw_socket (#864)\n  > fixing the misleading error (#863)\n  > Map `errSSLClosedNoNotify` on SSLWrite to `AWS_IO_SOCKET_CLOSED` (#862)\nSubmodule mountpoint-s3-crt-sys/crt/aws-c-s3 bc923d67e..801646a5e:\n  > chore(release): patch-update to VERSION - 1.5.3\n  > Skip UploadPart first-byte timeout when part ETags aren't content MD5s (#738)\n  > use github workflow to update the rule set (#727)\n  > Fix: body read loop doesn't stop after cancel or failure (#732)\n  > Update S3 Ruleset & Partition and fix flacky tests.  (#725)\n  > updating macos runner (#714)\n  > fix: write CompleteMultipartUpload payload without whitespace (#704)\n  > [request messages]: also strip if-match from multipart messages (#713)\nSubmodule mountpoint-s3-crt-sys/crt/s2n-tls 036986196..814e7df1e:\n  > fix: enable ML-DSA with AWS-LC-FIPS 4 and stop offering it when unsupported (#6206)\n  > feat(bindings): export the s2n-tls crate version as PKG_VERSION (#6218)\n  > fix: add overflow guards when writing or reading hex (#6209)\n  > chore: metrics version bump v0.0.8 (#6210)\n  > fix(s2n-tls-tokio): clear IO context on drop (#6188)\n  > feat: add CloudFront upstream PQ-KX security policies (#6150)\n  > fix: validate session ticket freshness (#6205)\n  > fix(metrics): allow for incorrect monotonic clocks (#6211)\n  > fix: free DH params bignums on failure (#6195)\n  > test: allow larger HTTP/2 response headers in https_client test (#6212)\n  > fix: always initialize the block status variable (#6208)\n  > fix: erase client hello random after it is read in SSLv2 (#6203)\n  > fix: free EC key on failed point parse (#6197)\n  > fix: make s2n_calculate_stacktrace a no-op without stacktrace support (#6202)\n  > feat(metrics): add incompatible counters for compatibility profiles (#6183)\n  > fix: add NULL check for OpenSSL sk_X509_value call (#6204)\n  > fix: nullifies all pointers into client hello's raw msg after free (#6200)\n  > fix: prevent psk appends if a psk has been chosen (#6190)\n  > fix: initialize context in s2n_connection_set_write_fd (#6191)\n  > feat(metrics): report ML-DSA cert keys and signatures (#6194)\n  > feat: add s2n_connection_get_max_fragment_length (#6193)\n  > docs: clarify aws-kms-tls-auth trusts key material, not key ARNs (#6196)\n  > build(deps): bump cross-platform-actions/action from 1.7.0 to 1.8.0 in /.github/workflows in the all-gha-updates group (#6186)\n  > ci: auto-run security reviews for allowlisted bots (#6185)\n  > refactor: struct based encode/decode for session tickets (#6152)\n  > test: more cross-version tests to rust (#6176)\n  > docs: call out system trust store behavior (#6138)\n```\n\n</details>\n\n---\n\nBy submitting this pull request, I confirm that my contribution is made\nunder the terms of the Apache 2.0 license and I agree to the terms of\nthe [Developer Certificate of Origin\n(DCO)](https://developercertificate.org/).\n\nSigned-off-by: Yerzhan Mazhkenov <20302932+yerzhan7@users.noreply.github.com>",
+          "timestamp": "2026-12-07T15:40:24Z",
+          "tree_id": "23e014e50db7a4faa7ea928c5bfac6dc203888a8",
+          "url": "https://github.com/awslabs/mountpoint-s3/commit/51be59cbb8b550efb412ab0da56dc23e1a7269e6"
+        },
+        "date": 1796667480082,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "mix_1r4w",
+            "value": 480.41796875,
+            "unit": "MiB"
+          },
+          {
+            "name": "mix_2r2w",
+            "value": 462.1875,
+            "unit": "MiB"
+          },
+          {
+            "name": "mix_4r1w",
+            "value": 452.26953125,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_4t_direct",
+            "value": 61.84375,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_4t_direct_small",
+            "value": 94.53515625,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_4t",
+            "value": 79.76953125,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_4t_small",
+            "value": 95.6796875,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_direct",
+            "value": 50.23046875,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_direct_small",
+            "value": 61.078125,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read",
+            "value": 57.50390625,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_small",
+            "value": 63.11328125,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_4t_direct",
+            "value": 433.83203125,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_4t_direct_small",
+            "value": 84.41015625,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_4t",
+            "value": 436.81640625,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_4t_small",
+            "value": 86.8828125,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_direct",
+            "value": 330.171875,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_direct_small",
+            "value": 51.0859375,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read",
+            "value": 331.7734375,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_skip_17m",
+            "value": 332.265625,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_small",
+            "value": 52.5546875,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_write_direct",
+            "value": 410.51171875,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_write",
+            "value": 274.09765625,
             "unit": "MiB"
           }
         ]
