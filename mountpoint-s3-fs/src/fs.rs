@@ -1784,6 +1784,7 @@ mod tests {
 
     /// A rename that may not replace an existing file fails without completing the file's pending
     /// upload. The writer can still write.
+    #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn test_rename_noreplace_onto_file_with_pending_upload() {
         let test_name = "test_rename_noreplace_onto_file_with_pending_upload";
