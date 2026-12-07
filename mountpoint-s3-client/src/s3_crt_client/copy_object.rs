@@ -2,11 +2,12 @@ use std::ops::Deref;
 use std::os::unix::prelude::OsStrExt;
 
 use mountpoint_s3_crt::{http::request_response::Header, s3::client::MetaRequestResult};
+use percent_encoding::percent_encode;
 use tracing::trace;
 
 use crate::object_client::{CopyObjectError, CopyObjectParams, CopyObjectResult, ObjectClientResult};
 
-use super::{S3CrtClient, S3Operation, S3RequestError};
+use super::{S3CrtClient, S3Operation, S3RequestError, URLENCODE_PATH_FRAGMENT};
 
 impl S3CrtClient {
     /// Create and begin a new CopyObject request.
@@ -18,6 +19,9 @@ impl S3CrtClient {
         destination_key: &str,
         _params: &CopyObjectParams,
     ) -> ObjectClientResult<CopyObjectResult, CopyObjectError, S3RequestError> {
+        // The copy source and the URI of the source, which the CRT client heads before the copy, take
+        // the key percent-encoded, as the request path does.
+        let encoded_source_key = percent_encode(source_key.as_bytes(), URLENCODE_PATH_FRAGMENT).to_string();
         let request = {
             let mut message = self
                 .inner
@@ -29,7 +33,7 @@ impl S3CrtClient {
             message
                 .set_header(&Header::new(
                     "x-amz-copy-source",
-                    format!("/{source_bucket}/{source_key}"),
+                    format!("/{source_bucket}/{encoded_source_key}"),
                 ))
                 .map_err(S3RequestError::construction_failure)?;
 
@@ -50,7 +54,7 @@ impl S3CrtClient {
                 .map_err(S3RequestError::construction_failure)?
                 .uri()
                 .map_err(S3RequestError::construction_failure)?;
-            let source_uri = format!("{}/{source_key}", uri.as_os_str().to_string_lossy());
+            let source_uri = format!("{}/{encoded_source_key}", uri.as_os_str().to_string_lossy());
             trace!(source_uri, "resolved source uri");
             options.copy_source_uri(source_uri);
             self.inner
