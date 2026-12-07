@@ -1,57 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796655612342,
+  "lastUpdate": 1796662373603,
   "repoUrl": "https://github.com/awslabs/mountpoint-s3",
   "entries": {
     "Throughput Benchmark - Peak Memory Usage (S3 Express One Zone, Incremental Upload, Memory-Limited)": [
-      {
-        "commit": {
-          "author": {
-            "email": "alexpax@amazon.co.uk",
-            "name": "Alessandro Passaro",
-            "username": "passaro"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "804fd135ef5e89c0e91c9df8115b64eeda8fe268",
-          "message": "Make the metrics tests diagnosable and stop concurrent runs sharing objects (#2022)\n\nThe metrics tests fail intermittently, and a failure tells us nothing:\nevery `dd` sent its stderr to `/dev/null`, and cleanup deleted the\nMountpoint logs on its way out.\n\nThe cause looks like the two legs of the job, which run at the same time\nand mounted the same prefix, writing the same keys with\n`--allow-overwrite`: in [run\n41068113615](https://github.com/awslabs/mountpoint-s3/actions/runs/41068113615)\nthe arm leg failed 3s after the x86 leg started writing those keys in\nthe same mode, and in [run\n41051242705](https://github.com/awslabs/mountpoint-s3/actions/runs/41051242705)\nboth legs were in their file operations at once and both failed.\nRe-running one leg on its own passed.\n\n- **Report which operation fails**: `dd status=none` keeps error\nmessages, and an `ERR` trap names the failing command. `pipefail` goes\nwith it, so the `jq` reading the exported metrics now tolerates a torn\nread explicitly, and the per-metric check uses `grep -qxF` instead of a\npipeline.\n- **Keep the logs of a failed test**: print their tail and, if\n`FAILED_LOGS_DIR` is set, copy them there for the workflow to upload.\nCleanup no longer recurses into the mount point, which would delete the\ntest's objects from S3, or hang, if the unmount failed.\n- **Give each run its own prefix**, named after the runner and PID, and\neach test one within it, so no test overwrites another's objects. The\ncollector's output file is named after the PID too, since `/tmp` is\nshared between a self-hosted runner's processes.\n\n### Does this change impact existing behavior?\n\nNo. Test and workflow only; the same metrics are asserted in the same\nthree configurations.\n\n### Does this change need a changelog entry? Does it require a version\nchange?\n\nNo: no change to any published crate.\n\n---\n\nBy submitting this pull request, I confirm that my contribution is made\nunder the terms of the Apache 2.0 license and I agree to the terms of\nthe [Developer Certificate of Origin\n(DCO)](https://developercertificate.org/).\n\n---------\n\nSigned-off-by: Alessandro Passaro <alexpax@amazon.co.uk>",
-          "timestamp": "2026-11-10T11:38:08Z",
-          "tree_id": "8d51e1916673cb06ca19a2426f970ae6a47e8fe1",
-          "url": "https://github.com/awslabs/mountpoint-s3/commit/804fd135ef5e89c0e91c9df8115b64eeda8fe268"
-        },
-        "date": 1794315907258,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "mix_1r4w",
-            "value": 458.4375,
-            "unit": "MiB"
-          },
-          {
-            "name": "mix_2r2w",
-            "value": 434.703125,
-            "unit": "MiB"
-          },
-          {
-            "name": "mix_4r1w",
-            "value": 440.296875,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_write_direct",
-            "value": 405.77734375,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_write",
-            "value": 406.30859375,
-            "unit": "MiB"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -1469,6 +1420,55 @@ window.BENCHMARK_DATA = {
           {
             "name": "seq_write",
             "value": 406.39453125,
+            "unit": "MiB"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "20302932+yerzhan7@users.noreply.github.com",
+            "name": "Yerzhan Mazhkenov",
+            "username": "yerzhan7"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "51be59cbb8b550efb412ab0da56dc23e1a7269e6",
+          "message": "Update CRT submodules to latest releases (#2087)\n\nUpdate the CRT submodules to the latest releases:\n\n* `aws-c-common` `v1.0.5` -> `v1.0.7`\n* `aws-c-http` `v1.3.0` -> `v1.3.1`\n* `aws-c-io` `v1.1.2` -> `v1.1.4`\n* `aws-c-s3` `v1.5.2` -> `v1.5.3`\n* `s2n-tls` `v1.7.14` -> `v1.7.15`\n\nAll other submodules are already at their latest release.\n\n### Does this change impact existing behavior?\n\nNo breaking changes. Changes in behavior:\n- Multipart uploads to SSE-KMS, DSSE-KMS or SSE-C encrypted objects,\nincluding through the bucket's default encryption, no longer give up on\na part after the UploadPart first-byte timeout and upload it again,\nwhich could make the upload fail with `InvalidPart`\n(awslabs/aws-c-s3#738, the cause identified in #1699). A stalled part in\nthese uploads now waits for the CRT's throughput monitor instead of\nbeing re-sent early.\n- HTTP/1.1 responses with neither `Content-Length` nor\n`Transfer-Encoding` are now read until the server closes the connection,\ninstead of completing with an empty body (awslabs/aws-c-http#550). S3,\nIMDS and the credential endpoints always send one of these headers.\n\nThe new `aws-c-s3` also strips `If-Match` from multipart upload\nrequests. Among uploads, `mountpoint-s3-client` only sets `If-Match` on\nsingle PutObject requests, which use the `DEFAULT` meta request type, so\nthis change does not affect it (unless a caller passes `If-Match` in\n`PutObjectParams::custom_headers`, which S3 rejected with 501 on\nmultipart uploads anyway).\n\nThe compressed `mountpoint-s3-crt-sys` crate is 9.57MiB, within the\n10MiB crates.io limit.\n\n### Does this change need a changelog entry? Does it require a version\nchange?\n\nNo. The unreleased sections of `mountpoint-s3-crt-sys` (v0.18.1),\n`mountpoint-s3-crt` (v0.18.0) and `mountpoint-s3-client` (v0.24.0)\nalready include \"Update to latest CRT dependencies.\" and the version\nbumps since the v1.25.0 release.\n\n<details>\n  <summary>Full CRT changelog:</summary>\n\n```\nSubmodule mountpoint-s3-crt-sys/crt/aws-c-common 45e930738..cbff09898:\n  > chore(release): patch-update to VERSION - 1.0.7\n  > allow other writers when aws_fopen opens a file read-only on Windows (#1322)\n  > Reject UTF-8 codepoints above U+10FFFF  (#1320)\n  > Add a check for missing NUMA function (#1321)\n  > chore(release): patch-update to VERSION - 1.0.6\n  > Windows build failure (#1311)\n  > Helper script update (#1310)\n  > Fix LTO build failure caused by signature mismatch in AVX2 base64 encoder (#1309)\n  > updating macos runner (#1308)\nSubmodule mountpoint-s3-crt-sys/crt/aws-c-http f97e6cfeb..677d827be:\n  > chore(release): patch-update to VERSION - 1.3.1\n  > Fix unkown length response (#550)\nSubmodule mountpoint-s3-crt-sys/crt/aws-c-io eac372568..250131216:\n  > chore(release): patch-update to VERSION - 1.1.4\n  > nw_socket: cancel a failed connection that is closing, and stop rescheduling failed receives (#865)\n  > chore(release): patch-update to VERSION - 1.1.3\n  > Fix crash in nw_socket (#864)\n  > fixing the misleading error (#863)\n  > Map `errSSLClosedNoNotify` on SSLWrite to `AWS_IO_SOCKET_CLOSED` (#862)\nSubmodule mountpoint-s3-crt-sys/crt/aws-c-s3 bc923d67e..801646a5e:\n  > chore(release): patch-update to VERSION - 1.5.3\n  > Skip UploadPart first-byte timeout when part ETags aren't content MD5s (#738)\n  > use github workflow to update the rule set (#727)\n  > Fix: body read loop doesn't stop after cancel or failure (#732)\n  > Update S3 Ruleset & Partition and fix flacky tests.  (#725)\n  > updating macos runner (#714)\n  > fix: write CompleteMultipartUpload payload without whitespace (#704)\n  > [request messages]: also strip if-match from multipart messages (#713)\nSubmodule mountpoint-s3-crt-sys/crt/s2n-tls 036986196..814e7df1e:\n  > fix: enable ML-DSA with AWS-LC-FIPS 4 and stop offering it when unsupported (#6206)\n  > feat(bindings): export the s2n-tls crate version as PKG_VERSION (#6218)\n  > fix: add overflow guards when writing or reading hex (#6209)\n  > chore: metrics version bump v0.0.8 (#6210)\n  > fix(s2n-tls-tokio): clear IO context on drop (#6188)\n  > feat: add CloudFront upstream PQ-KX security policies (#6150)\n  > fix: validate session ticket freshness (#6205)\n  > fix(metrics): allow for incorrect monotonic clocks (#6211)\n  > fix: free DH params bignums on failure (#6195)\n  > test: allow larger HTTP/2 response headers in https_client test (#6212)\n  > fix: always initialize the block status variable (#6208)\n  > fix: erase client hello random after it is read in SSLv2 (#6203)\n  > fix: free EC key on failed point parse (#6197)\n  > fix: make s2n_calculate_stacktrace a no-op without stacktrace support (#6202)\n  > feat(metrics): add incompatible counters for compatibility profiles (#6183)\n  > fix: add NULL check for OpenSSL sk_X509_value call (#6204)\n  > fix: nullifies all pointers into client hello's raw msg after free (#6200)\n  > fix: prevent psk appends if a psk has been chosen (#6190)\n  > fix: initialize context in s2n_connection_set_write_fd (#6191)\n  > feat(metrics): report ML-DSA cert keys and signatures (#6194)\n  > feat: add s2n_connection_get_max_fragment_length (#6193)\n  > docs: clarify aws-kms-tls-auth trusts key material, not key ARNs (#6196)\n  > build(deps): bump cross-platform-actions/action from 1.7.0 to 1.8.0 in /.github/workflows in the all-gha-updates group (#6186)\n  > ci: auto-run security reviews for allowlisted bots (#6185)\n  > refactor: struct based encode/decode for session tickets (#6152)\n  > test: more cross-version tests to rust (#6176)\n  > docs: call out system trust store behavior (#6138)\n```\n\n</details>\n\n---\n\nBy submitting this pull request, I confirm that my contribution is made\nunder the terms of the Apache 2.0 license and I agree to the terms of\nthe [Developer Certificate of Origin\n(DCO)](https://developercertificate.org/).\n\nSigned-off-by: Yerzhan Mazhkenov <20302932+yerzhan7@users.noreply.github.com>",
+          "timestamp": "2026-12-07T15:40:24Z",
+          "tree_id": "23e014e50db7a4faa7ea928c5bfac6dc203888a8",
+          "url": "https://github.com/awslabs/mountpoint-s3/commit/51be59cbb8b550efb412ab0da56dc23e1a7269e6"
+        },
+        "date": 1796662373522,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "mix_1r4w",
+            "value": 461.4609375,
+            "unit": "MiB"
+          },
+          {
+            "name": "mix_2r2w",
+            "value": 436.140625,
+            "unit": "MiB"
+          },
+          {
+            "name": "mix_4r1w",
+            "value": 441.359375,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_write_direct",
+            "value": 406.02734375,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_write",
+            "value": 405.75390625,
             "unit": "MiB"
           }
         ]
