@@ -1,57 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796655735773,
+  "lastUpdate": 1796663049892,
   "repoUrl": "https://github.com/awslabs/mountpoint-s3",
   "entries": {
     "Throughput Benchmark (S3 Express One Zone, Incremental Upload)": [
-      {
-        "commit": {
-          "author": {
-            "email": "120339761+Manishram-ai@users.noreply.github.com",
-            "name": "Manish Ram",
-            "username": "Manishram-ai"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": false,
-          "id": "3d031a125c3e47ec67073d18c285ee5846e7f36d",
-          "message": "Keep listing a directory after empty S3 list pages (#2023)\n\n#1954 fixed lookup for the case where S3 returns empty `ListObjectsV2`\npages with a continuation token. `readdir` has the same problem.\n\n`RemoteIter::next` lists one page when it has no buffered entries, then\nreturns the first entry. If that page is empty, it returns `None` even\nthough there's a continuation token. `Superblock::readdir` ends the\nreply on `None`, and if that leaves the reply with no entries, the\nkernel treats it as the end of the directory. So when a readdir call\nstarts on an empty page, the rest of the listing is never read. For\nexample, with two empty pages at the start, `ls` shows the directory as\nempty.\n\nThis changes the `if` to a `while`, so `next` keeps listing until it has\nentries or the listing is finished.\n\nThe new unit test lists `dir/` through a `MetadataClient` that returns\ntwo empty pages and then a page with two objects, for both the ordered\nand unordered iterators. On `main` it lists nothing, and with this\nchange it lists both objects. I didn't reproduce this against real S3.\n#1954 showed S3 does return these pages.\n\n### Does this change impact existing behavior?\n\nNo breaking changes. A listing that used to stop early after an empty\npage now returns the rest of the directory, which can take more\nListObjectsV2 requests in that case.\n\n### Does this change need a changelog entry? Does it require a version\nchange?\n\nYes, I added an entry to `mountpoint-s3-fs/CHANGELOG.md`. No version\nchange.\n\n---\n\nBy submitting this pull request, I confirm that my contribution is made\nunder the terms of the Apache 2.0 license and I agree to the terms of\nthe [Developer Certificate of Origin\n(DCO)](https://developercertificate.org/).\n\n---------\n\nSigned-off-by: Manish Ram <manishrm@uw.edu>",
-          "timestamp": "2026-11-07T07:05:08Z",
-          "tree_id": "ea6896fc7d60ec755fe0181a3530b1b4bdabb928",
-          "url": "https://github.com/awslabs/mountpoint-s3/commit/3d031a125c3e47ec67073d18c285ee5846e7f36d"
-        },
-        "date": 1794039205552,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "sequential_read,sequential_write_four_threads",
-            "value": 1937.4225585937502,
-            "unit": "MiB/s"
-          },
-          {
-            "name": "sequential_read_two_threads,sequential_write_two_threads",
-            "value": 3128.8056640625,
-            "unit": "MiB/s"
-          },
-          {
-            "name": "sequential_read_four_threads,sequential_write",
-            "value": 5349.85478515625,
-            "unit": "MiB/s"
-          },
-          {
-            "name": "sequential_write_direct_io",
-            "value": 111.3052734375,
-            "unit": "MiB/s"
-          },
-          {
-            "name": "sequential_write",
-            "value": 111.046875,
-            "unit": "MiB/s"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -1469,6 +1420,55 @@ window.BENCHMARK_DATA = {
           {
             "name": "sequential_write",
             "value": 111.46552734375,
+            "unit": "MiB/s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "20302932+yerzhan7@users.noreply.github.com",
+            "name": "Yerzhan Mazhkenov",
+            "username": "yerzhan7"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "51be59cbb8b550efb412ab0da56dc23e1a7269e6",
+          "message": "Update CRT submodules to latest releases (#2087)\n\nUpdate the CRT submodules to the latest releases:\n\n* `aws-c-common` `v1.0.5` -> `v1.0.7`\n* `aws-c-http` `v1.3.0` -> `v1.3.1`\n* `aws-c-io` `v1.1.2` -> `v1.1.4`\n* `aws-c-s3` `v1.5.2` -> `v1.5.3`\n* `s2n-tls` `v1.7.14` -> `v1.7.15`\n\nAll other submodules are already at their latest release.\n\n### Does this change impact existing behavior?\n\nNo breaking changes. Changes in behavior:\n- Multipart uploads to SSE-KMS, DSSE-KMS or SSE-C encrypted objects,\nincluding through the bucket's default encryption, no longer give up on\na part after the UploadPart first-byte timeout and upload it again,\nwhich could make the upload fail with `InvalidPart`\n(awslabs/aws-c-s3#738, the cause identified in #1699). A stalled part in\nthese uploads now waits for the CRT's throughput monitor instead of\nbeing re-sent early.\n- HTTP/1.1 responses with neither `Content-Length` nor\n`Transfer-Encoding` are now read until the server closes the connection,\ninstead of completing with an empty body (awslabs/aws-c-http#550). S3,\nIMDS and the credential endpoints always send one of these headers.\n\nThe new `aws-c-s3` also strips `If-Match` from multipart upload\nrequests. Among uploads, `mountpoint-s3-client` only sets `If-Match` on\nsingle PutObject requests, which use the `DEFAULT` meta request type, so\nthis change does not affect it (unless a caller passes `If-Match` in\n`PutObjectParams::custom_headers`, which S3 rejected with 501 on\nmultipart uploads anyway).\n\nThe compressed `mountpoint-s3-crt-sys` crate is 9.57MiB, within the\n10MiB crates.io limit.\n\n### Does this change need a changelog entry? Does it require a version\nchange?\n\nNo. The unreleased sections of `mountpoint-s3-crt-sys` (v0.18.1),\n`mountpoint-s3-crt` (v0.18.0) and `mountpoint-s3-client` (v0.24.0)\nalready include \"Update to latest CRT dependencies.\" and the version\nbumps since the v1.25.0 release.\n\n<details>\n  <summary>Full CRT changelog:</summary>\n\n```\nSubmodule mountpoint-s3-crt-sys/crt/aws-c-common 45e930738..cbff09898:\n  > chore(release): patch-update to VERSION - 1.0.7\n  > allow other writers when aws_fopen opens a file read-only on Windows (#1322)\n  > Reject UTF-8 codepoints above U+10FFFF  (#1320)\n  > Add a check for missing NUMA function (#1321)\n  > chore(release): patch-update to VERSION - 1.0.6\n  > Windows build failure (#1311)\n  > Helper script update (#1310)\n  > Fix LTO build failure caused by signature mismatch in AVX2 base64 encoder (#1309)\n  > updating macos runner (#1308)\nSubmodule mountpoint-s3-crt-sys/crt/aws-c-http f97e6cfeb..677d827be:\n  > chore(release): patch-update to VERSION - 1.3.1\n  > Fix unkown length response (#550)\nSubmodule mountpoint-s3-crt-sys/crt/aws-c-io eac372568..250131216:\n  > chore(release): patch-update to VERSION - 1.1.4\n  > nw_socket: cancel a failed connection that is closing, and stop rescheduling failed receives (#865)\n  > chore(release): patch-update to VERSION - 1.1.3\n  > Fix crash in nw_socket (#864)\n  > fixing the misleading error (#863)\n  > Map `errSSLClosedNoNotify` on SSLWrite to `AWS_IO_SOCKET_CLOSED` (#862)\nSubmodule mountpoint-s3-crt-sys/crt/aws-c-s3 bc923d67e..801646a5e:\n  > chore(release): patch-update to VERSION - 1.5.3\n  > Skip UploadPart first-byte timeout when part ETags aren't content MD5s (#738)\n  > use github workflow to update the rule set (#727)\n  > Fix: body read loop doesn't stop after cancel or failure (#732)\n  > Update S3 Ruleset & Partition and fix flacky tests.  (#725)\n  > updating macos runner (#714)\n  > fix: write CompleteMultipartUpload payload without whitespace (#704)\n  > [request messages]: also strip if-match from multipart messages (#713)\nSubmodule mountpoint-s3-crt-sys/crt/s2n-tls 036986196..814e7df1e:\n  > fix: enable ML-DSA with AWS-LC-FIPS 4 and stop offering it when unsupported (#6206)\n  > feat(bindings): export the s2n-tls crate version as PKG_VERSION (#6218)\n  > fix: add overflow guards when writing or reading hex (#6209)\n  > chore: metrics version bump v0.0.8 (#6210)\n  > fix(s2n-tls-tokio): clear IO context on drop (#6188)\n  > feat: add CloudFront upstream PQ-KX security policies (#6150)\n  > fix: validate session ticket freshness (#6205)\n  > fix(metrics): allow for incorrect monotonic clocks (#6211)\n  > fix: free DH params bignums on failure (#6195)\n  > test: allow larger HTTP/2 response headers in https_client test (#6212)\n  > fix: always initialize the block status variable (#6208)\n  > fix: erase client hello random after it is read in SSLv2 (#6203)\n  > fix: free EC key on failed point parse (#6197)\n  > fix: make s2n_calculate_stacktrace a no-op without stacktrace support (#6202)\n  > feat(metrics): add incompatible counters for compatibility profiles (#6183)\n  > fix: add NULL check for OpenSSL sk_X509_value call (#6204)\n  > fix: nullifies all pointers into client hello's raw msg after free (#6200)\n  > fix: prevent psk appends if a psk has been chosen (#6190)\n  > fix: initialize context in s2n_connection_set_write_fd (#6191)\n  > feat(metrics): report ML-DSA cert keys and signatures (#6194)\n  > feat: add s2n_connection_get_max_fragment_length (#6193)\n  > docs: clarify aws-kms-tls-auth trusts key material, not key ARNs (#6196)\n  > build(deps): bump cross-platform-actions/action from 1.7.0 to 1.8.0 in /.github/workflows in the all-gha-updates group (#6186)\n  > ci: auto-run security reviews for allowlisted bots (#6185)\n  > refactor: struct based encode/decode for session tickets (#6152)\n  > test: more cross-version tests to rust (#6176)\n  > docs: call out system trust store behavior (#6138)\n```\n\n</details>\n\n---\n\nBy submitting this pull request, I confirm that my contribution is made\nunder the terms of the Apache 2.0 license and I agree to the terms of\nthe [Developer Certificate of Origin\n(DCO)](https://developercertificate.org/).\n\nSigned-off-by: Yerzhan Mazhkenov <20302932+yerzhan7@users.noreply.github.com>",
+          "timestamp": "2026-12-07T15:40:24Z",
+          "tree_id": "23e014e50db7a4faa7ea928c5bfac6dc203888a8",
+          "url": "https://github.com/awslabs/mountpoint-s3/commit/51be59cbb8b550efb412ab0da56dc23e1a7269e6"
+        },
+        "date": 1796663048063,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "sequential_read,sequential_write_four_threads",
+            "value": 1876.2502929687498,
+            "unit": "MiB/s"
+          },
+          {
+            "name": "sequential_read_two_threads,sequential_write_two_threads",
+            "value": 3097.385546875,
+            "unit": "MiB/s"
+          },
+          {
+            "name": "sequential_read_four_threads,sequential_write",
+            "value": 5368.72021484375,
+            "unit": "MiB/s"
+          },
+          {
+            "name": "sequential_write_direct_io",
+            "value": 112.0220703125,
+            "unit": "MiB/s"
+          },
+          {
+            "name": "sequential_write",
+            "value": 111.40966796875,
             "unit": "MiB/s"
           }
         ]
