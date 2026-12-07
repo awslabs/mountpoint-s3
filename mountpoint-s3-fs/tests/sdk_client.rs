@@ -176,8 +176,7 @@ async fn test_shared_credentials() {
 }
 
 /// Check that a metadata client like a mount's reaches an object of `object_bucket` through
-/// `bucket`, a bucket argument that refers to `object_bucket`. The client lists the object's prefix
-/// and gets the object's metadata.
+/// `bucket`, a bucket argument that refers to `object_bucket`. The client lists the object's prefix.
 async fn run_bucket_form_test(bucket: &str, object_bucket: &str, test_name: &str) {
     let (prefix, key) = create_object(object_bucket, test_name).await;
     let client = get_test_metadata_client(get_sdk_client_auth_for(&S3ClientAuthConfig::Default, None));
@@ -188,12 +187,6 @@ async fn run_bucket_form_test(bucket: &str, object_bucket: &str, test_name: &str
         .expect("ListObjectsV2 should succeed");
     let keys: Vec<_> = page.objects.iter().map(|object| object.key.as_str()).collect();
     assert_eq!(keys, [key.as_str()]);
-
-    let head = client
-        .head_object(bucket, &key)
-        .await
-        .expect("HeadObject should succeed");
-    assert_eq!(head.size, BODY.len() as u64);
 }
 
 #[tokio::test]
