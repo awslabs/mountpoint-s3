@@ -1,72 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796061111359,
+  "lastUpdate": 1796651995539,
   "repoUrl": "https://github.com/awslabs/mountpoint-s3",
   "entries": {
     "Latency Benchmark (S3 Standard)": [
-      {
-        "commit": {
-          "author": {
-            "email": "alexpax@amazon.co.uk",
-            "name": "Alessandro Passaro",
-            "username": "passaro"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "804fd135ef5e89c0e91c9df8115b64eeda8fe268",
-          "message": "Make the metrics tests diagnosable and stop concurrent runs sharing objects (#2022)\n\nThe metrics tests fail intermittently, and a failure tells us nothing:\nevery `dd` sent its stderr to `/dev/null`, and cleanup deleted the\nMountpoint logs on its way out.\n\nThe cause looks like the two legs of the job, which run at the same time\nand mounted the same prefix, writing the same keys with\n`--allow-overwrite`: in [run\n41068113615](https://github.com/awslabs/mountpoint-s3/actions/runs/41068113615)\nthe arm leg failed 3s after the x86 leg started writing those keys in\nthe same mode, and in [run\n41051242705](https://github.com/awslabs/mountpoint-s3/actions/runs/41051242705)\nboth legs were in their file operations at once and both failed.\nRe-running one leg on its own passed.\n\n- **Report which operation fails**: `dd status=none` keeps error\nmessages, and an `ERR` trap names the failing command. `pipefail` goes\nwith it, so the `jq` reading the exported metrics now tolerates a torn\nread explicitly, and the per-metric check uses `grep -qxF` instead of a\npipeline.\n- **Keep the logs of a failed test**: print their tail and, if\n`FAILED_LOGS_DIR` is set, copy them there for the workflow to upload.\nCleanup no longer recurses into the mount point, which would delete the\ntest's objects from S3, or hang, if the unmount failed.\n- **Give each run its own prefix**, named after the runner and PID, and\neach test one within it, so no test overwrites another's objects. The\ncollector's output file is named after the PID too, since `/tmp` is\nshared between a self-hosted runner's processes.\n\n### Does this change impact existing behavior?\n\nNo. Test and workflow only; the same metrics are asserted in the same\nthree configurations.\n\n### Does this change need a changelog entry? Does it require a version\nchange?\n\nNo: no change to any published crate.\n\n---\n\nBy submitting this pull request, I confirm that my contribution is made\nunder the terms of the Apache 2.0 license and I agree to the terms of\nthe [Developer Certificate of Origin\n(DCO)](https://developercertificate.org/).\n\n---------\n\nSigned-off-by: Alessandro Passaro <alexpax@amazon.co.uk>",
-          "timestamp": "2026-11-10T11:38:08Z",
-          "tree_id": "8d51e1916673cb06ca19a2426f970ae6a47e8fe1",
-          "url": "https://github.com/awslabs/mountpoint-s3/commit/804fd135ef5e89c0e91c9df8115b64eeda8fe268"
-        },
-        "date": 1794313043744,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "One Byte File Creation - Average Total Latency",
-            "value": 225.1371316300001,
-            "unit": "milliseconds"
-          },
-          {
-            "name": "readdir_100",
-            "value": 0.053,
-            "unit": "seconds"
-          },
-          {
-            "name": "readdir_1000",
-            "value": 0.134,
-            "unit": "seconds"
-          },
-          {
-            "name": "readdir_10000",
-            "value": 1.006,
-            "unit": "seconds"
-          },
-          {
-            "name": "readdir_100000",
-            "value": 9.984,
-            "unit": "seconds"
-          },
-          {
-            "name": "time_to_write_one_byte_file",
-            "value": 32.742456600000004,
-            "unit": "milliseconds"
-          },
-          {
-            "name": "time_to_first_byte_read",
-            "value": 18.8788177,
-            "unit": "milliseconds"
-          },
-          {
-            "name": "time_to_first_byte_read_small_file",
-            "value": 29.058160100000002,
-            "unit": "milliseconds"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -1919,6 +1855,70 @@ window.BENCHMARK_DATA = {
           {
             "name": "time_to_first_byte_read_small_file",
             "value": 26.673540199999998,
+            "unit": "milliseconds"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "alexpax@amazon.co.uk",
+            "name": "Alessandro Passaro",
+            "username": "passaro"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "675572ecb0344579697ae209696078e66f239a63",
+          "message": "Percent-encode the source key of RenameObject and CopyObject requests (#2077)\n\nS3 Express One Zone percent-decodes the `x-amz-rename-source` header of\na RenameObject request and takes the result as the source key.\n`S3CrtClient::rename_object` sent the key unencoded. A `%` followed by\ntwo hexadecimal digits in the key made S3 rename the object with the\ndecoded key instead, if there was one: renaming `a%41b.txt` renamed\n`aAb.txt`. Spaces at the start or end of the key were lost, because HTTP\ndrops them from header values: renaming `a.txt ` renamed `a.txt`.\nWithout such an object, the rename failed with \"No such file or\ndirectory\". Renaming a file with a non-ASCII name failed with an\ninput/output error, because S3 rejects non-ASCII bytes in the header. A\nnewline in the key made the CRT client refuse to send the request,\nbecause a newline isn't valid in a header value.\n\nThe client percent-encodes the source key, except for the unreserved\ncharacters of RFC 3986 and `/`, as it encodes keys in request paths. The\nheader holds the key alone. S3 reads a leading `/` or a bucket name in\nthe header as part of the key, unlike the examples in the RenameObject\nAPI reference (`/srcfilename.txt`) and in the user guide (`bucket/key`).\n\n`S3CrtClient::copy_object` also sent its source key unencoded, in the\n`x-amz-copy-source` header and in the source URI that the CRT client\nlooks up before the copy. Copies of keys with a `%` followed by two\nhexadecimal digits or non-ASCII characters failed with HTTP 403. Keys\nwith a space, a tab, a newline or characters such as `+`, `#` and `?`\nfailed with an invalid path error. The client percent-encodes the copy\nsource key in both places, with the same set of characters. Mountpoint\nitself doesn't copy objects.\n\n* A new S3 Express test renames objects whose keys have a percent\nescape, non-ASCII characters, a tab, a newline, a trailing space or\nother characters that the client encodes (space, `+`, `&`, `=`, `?` and\n`#`).\n* A new test copies objects with the same keys, on general purpose and\ndirectory buckets.\n\n### Does this change impact existing behavior?\n\nYes. Renames of such keys work on directory buckets. Copies of such keys\nwork on every bucket type. Callers of `S3CrtClient::rename_object` and\n`S3CrtClient::copy_object` must pass the plain source key: a source key\nthat they percent-encoded themselves is now encoded twice. Other renames\nand copies are unchanged.\n\n### Does this change need a changelog entry? Does it require a version\nchange?\n\nEntries in the `mountpoint-s3-client` and `mountpoint-s3` changelogs.\nFor `mountpoint-s3-client`, it is a breaking change: callers must now\npass the plain source key. No version change: both crates are already\nahead of their last releases (`mountpoint-s3-client` 0.24.0, a minor\nversion for the breaking change, and `mountpoint-s3` 1.25.1).\n\n---\n\nBy submitting this pull request, I confirm that my contribution is made\nunder the terms of the Apache 2.0 license and I agree to the terms of\nthe [Developer Certificate of Origin\n(DCO)](https://developercertificate.org/).\n\n---------\n\nSigned-off-by: Alessandro Passaro <alexpax@amazon.com>\nCo-authored-by: Alessandro Passaro <alexpax@amazon.com>",
+          "timestamp": "2026-12-07T13:25:12Z",
+          "tree_id": "2e003c9628737543a1ab5a717774276da393bc8e",
+          "url": "https://github.com/awslabs/mountpoint-s3/commit/675572ecb0344579697ae209696078e66f239a63"
+        },
+        "date": 1796651993861,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "One Byte File Creation - Average Total Latency",
+            "value": 212.03837791,
+            "unit": "milliseconds"
+          },
+          {
+            "name": "readdir_100",
+            "value": 0.051,
+            "unit": "seconds"
+          },
+          {
+            "name": "readdir_1000",
+            "value": 0.128,
+            "unit": "seconds"
+          },
+          {
+            "name": "readdir_10000",
+            "value": 1.036,
+            "unit": "seconds"
+          },
+          {
+            "name": "readdir_100000",
+            "value": 9.833,
+            "unit": "seconds"
+          },
+          {
+            "name": "time_to_write_one_byte_file",
+            "value": 35.132962899999995,
+            "unit": "milliseconds"
+          },
+          {
+            "name": "time_to_first_byte_read",
+            "value": 16.5823778,
+            "unit": "milliseconds"
+          },
+          {
+            "name": "time_to_first_byte_read_small_file",
+            "value": 27.7870988,
             "unit": "milliseconds"
           }
         ]
