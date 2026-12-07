@@ -1,142 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796066646256,
+  "lastUpdate": 1796658685875,
   "repoUrl": "https://github.com/awslabs/mountpoint-s3",
   "entries": {
     "Throughput Benchmark - Peak Memory Usage (S3 Standard)": [
-      {
-        "commit": {
-          "author": {
-            "email": "alexpax@amazon.co.uk",
-            "name": "Alessandro Passaro",
-            "username": "passaro"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "804fd135ef5e89c0e91c9df8115b64eeda8fe268",
-          "message": "Make the metrics tests diagnosable and stop concurrent runs sharing objects (#2022)\n\nThe metrics tests fail intermittently, and a failure tells us nothing:\nevery `dd` sent its stderr to `/dev/null`, and cleanup deleted the\nMountpoint logs on its way out.\n\nThe cause looks like the two legs of the job, which run at the same time\nand mounted the same prefix, writing the same keys with\n`--allow-overwrite`: in [run\n41068113615](https://github.com/awslabs/mountpoint-s3/actions/runs/41068113615)\nthe arm leg failed 3s after the x86 leg started writing those keys in\nthe same mode, and in [run\n41051242705](https://github.com/awslabs/mountpoint-s3/actions/runs/41051242705)\nboth legs were in their file operations at once and both failed.\nRe-running one leg on its own passed.\n\n- **Report which operation fails**: `dd status=none` keeps error\nmessages, and an `ERR` trap names the failing command. `pipefail` goes\nwith it, so the `jq` reading the exported metrics now tolerates a torn\nread explicitly, and the per-metric check uses `grep -qxF` instead of a\npipeline.\n- **Keep the logs of a failed test**: print their tail and, if\n`FAILED_LOGS_DIR` is set, copy them there for the workflow to upload.\nCleanup no longer recurses into the mount point, which would delete the\ntest's objects from S3, or hang, if the unmount failed.\n- **Give each run its own prefix**, named after the runner and PID, and\neach test one within it, so no test overwrites another's objects. The\ncollector's output file is named after the PID too, since `/tmp` is\nshared between a self-hosted runner's processes.\n\n### Does this change impact existing behavior?\n\nNo. Test and workflow only; the same metrics are asserted in the same\nthree configurations.\n\n### Does this change need a changelog entry? Does it require a version\nchange?\n\nNo: no change to any published crate.\n\n---\n\nBy submitting this pull request, I confirm that my contribution is made\nunder the terms of the Apache 2.0 license and I agree to the terms of\nthe [Developer Certificate of Origin\n(DCO)](https://developercertificate.org/).\n\n---------\n\nSigned-off-by: Alessandro Passaro <alexpax@amazon.co.uk>",
-          "timestamp": "2026-11-10T11:38:08Z",
-          "tree_id": "8d51e1916673cb06ca19a2426f970ae6a47e8fe1",
-          "url": "https://github.com/awslabs/mountpoint-s3/commit/804fd135ef5e89c0e91c9df8115b64eeda8fe268"
-        },
-        "date": 1794319576527,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "mix_1r4w",
-            "value": 3202.61328125,
-            "unit": "MiB"
-          },
-          {
-            "name": "mix_2r2w",
-            "value": 4736.4375,
-            "unit": "MiB"
-          },
-          {
-            "name": "mix_4r1w",
-            "value": 8328.9296875,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_4t_direct",
-            "value": 55.57421875,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_4t_direct_small",
-            "value": 91.66796875,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_4t",
-            "value": 56.34375,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_4t_small",
-            "value": 89.3359375,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_direct",
-            "value": 46.58984375,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_direct_small",
-            "value": 59.62890625,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read",
-            "value": 47.7421875,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_small",
-            "value": 59.6875,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_4t_direct",
-            "value": 8220.0546875,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_4t_direct_small",
-            "value": 84.80078125,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_4t",
-            "value": 8211.0234375,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_4t_small",
-            "value": 86.69921875,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_direct",
-            "value": 2374.4375,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_direct_small",
-            "value": 54.34765625,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read",
-            "value": 2378.97265625,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_skip_17m",
-            "value": 2375.73046875,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_small",
-            "value": 53.9453125,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_write_direct",
-            "value": 605.96484375,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_write",
-            "value": 390.75390625,
-            "unit": "MiB"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -4019,6 +3885,140 @@ window.BENCHMARK_DATA = {
           {
             "name": "seq_write",
             "value": 378.84375,
+            "unit": "MiB"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "alexpax@amazon.co.uk",
+            "name": "Alessandro Passaro",
+            "username": "passaro"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "675572ecb0344579697ae209696078e66f239a63",
+          "message": "Percent-encode the source key of RenameObject and CopyObject requests (#2077)\n\nS3 Express One Zone percent-decodes the `x-amz-rename-source` header of\na RenameObject request and takes the result as the source key.\n`S3CrtClient::rename_object` sent the key unencoded. A `%` followed by\ntwo hexadecimal digits in the key made S3 rename the object with the\ndecoded key instead, if there was one: renaming `a%41b.txt` renamed\n`aAb.txt`. Spaces at the start or end of the key were lost, because HTTP\ndrops them from header values: renaming `a.txt ` renamed `a.txt`.\nWithout such an object, the rename failed with \"No such file or\ndirectory\". Renaming a file with a non-ASCII name failed with an\ninput/output error, because S3 rejects non-ASCII bytes in the header. A\nnewline in the key made the CRT client refuse to send the request,\nbecause a newline isn't valid in a header value.\n\nThe client percent-encodes the source key, except for the unreserved\ncharacters of RFC 3986 and `/`, as it encodes keys in request paths. The\nheader holds the key alone. S3 reads a leading `/` or a bucket name in\nthe header as part of the key, unlike the examples in the RenameObject\nAPI reference (`/srcfilename.txt`) and in the user guide (`bucket/key`).\n\n`S3CrtClient::copy_object` also sent its source key unencoded, in the\n`x-amz-copy-source` header and in the source URI that the CRT client\nlooks up before the copy. Copies of keys with a `%` followed by two\nhexadecimal digits or non-ASCII characters failed with HTTP 403. Keys\nwith a space, a tab, a newline or characters such as `+`, `#` and `?`\nfailed with an invalid path error. The client percent-encodes the copy\nsource key in both places, with the same set of characters. Mountpoint\nitself doesn't copy objects.\n\n* A new S3 Express test renames objects whose keys have a percent\nescape, non-ASCII characters, a tab, a newline, a trailing space or\nother characters that the client encodes (space, `+`, `&`, `=`, `?` and\n`#`).\n* A new test copies objects with the same keys, on general purpose and\ndirectory buckets.\n\n### Does this change impact existing behavior?\n\nYes. Renames of such keys work on directory buckets. Copies of such keys\nwork on every bucket type. Callers of `S3CrtClient::rename_object` and\n`S3CrtClient::copy_object` must pass the plain source key: a source key\nthat they percent-encoded themselves is now encoded twice. Other renames\nand copies are unchanged.\n\n### Does this change need a changelog entry? Does it require a version\nchange?\n\nEntries in the `mountpoint-s3-client` and `mountpoint-s3` changelogs.\nFor `mountpoint-s3-client`, it is a breaking change: callers must now\npass the plain source key. No version change: both crates are already\nahead of their last releases (`mountpoint-s3-client` 0.24.0, a minor\nversion for the breaking change, and `mountpoint-s3` 1.25.1).\n\n---\n\nBy submitting this pull request, I confirm that my contribution is made\nunder the terms of the Apache 2.0 license and I agree to the terms of\nthe [Developer Certificate of Origin\n(DCO)](https://developercertificate.org/).\n\n---------\n\nSigned-off-by: Alessandro Passaro <alexpax@amazon.com>\nCo-authored-by: Alessandro Passaro <alexpax@amazon.com>",
+          "timestamp": "2026-12-07T13:25:12Z",
+          "tree_id": "2e003c9628737543a1ab5a717774276da393bc8e",
+          "url": "https://github.com/awslabs/mountpoint-s3/commit/675572ecb0344579697ae209696078e66f239a63"
+        },
+        "date": 1796658685780,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "mix_1r4w",
+            "value": 3205.3828125,
+            "unit": "MiB"
+          },
+          {
+            "name": "mix_2r2w",
+            "value": 4793.30078125,
+            "unit": "MiB"
+          },
+          {
+            "name": "mix_4r1w",
+            "value": 8516.29296875,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_4t_direct",
+            "value": 55.4375,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_4t_direct_small",
+            "value": 91.8515625,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_4t",
+            "value": 56.64453125,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_4t_small",
+            "value": 90.62890625,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_direct",
+            "value": 46.09375,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_direct_small",
+            "value": 59.51953125,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read",
+            "value": 48.75390625,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_small",
+            "value": 57.86328125,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_4t_direct",
+            "value": 8362.26953125,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_4t_direct_small",
+            "value": 85.39453125,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_4t",
+            "value": 8101.87109375,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_4t_small",
+            "value": 86.79296875,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_direct",
+            "value": 2374.21484375,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_direct_small",
+            "value": 52.85546875,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read",
+            "value": 2376.59375,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_skip_17m",
+            "value": 2374.515625,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_small",
+            "value": 53.76953125,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_write_direct",
+            "value": 525.79296875,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_write",
+            "value": 392.15625,
             "unit": "MiB"
           }
         ]
