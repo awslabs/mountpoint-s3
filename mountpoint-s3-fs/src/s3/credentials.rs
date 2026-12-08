@@ -557,6 +557,9 @@ impl StsRegions {
             SdkCredentialsChain::Profile(name) => Some(name.clone().into()),
         };
         let env_var = |key: &str| env.get(key).ok().filter(|value| !value.is_empty());
+        // The SDK skips an endpoint setting that is empty or only whitespace. It uses the next one in
+        // its order instead.
+        let endpoint_var = |key: &str| env.get(key).ok().filter(|value| !value.trim().is_empty());
         // Only the config file's `region` counts, not one in the credentials file.
         let config_file = EnvConfigFiles::builder().include_default_config_file(true).build();
         let config_profiles = load_profiles(fs, env, &config_file, profile_name.clone()).await;
@@ -574,8 +577,8 @@ impl StsRegions {
         let profiles = load_profiles(fs, env, &Default::default(), profile_name).await;
         let base = profiles.as_ref().and_then(sdk_base_credentials);
         let profile = region.clone().unwrap_or_else(|| Region::from_static(STS_GLOBAL_REGION));
-        let sts_endpoint = env_var("AWS_ENDPOINT_URL_STS");
-        let shared_endpoint = env_var("AWS_ENDPOINT_URL");
+        let sts_endpoint = endpoint_var("AWS_ENDPOINT_URL_STS");
+        let shared_endpoint = endpoint_var("AWS_ENDPOINT_URL");
         let is_url = |endpoint: &str| endpoint.contains("://");
         // Web identity uses an STS endpoint set for STS, but not one set for every service: the token
         // must not go to an endpoint meant for another service, such as the S3 endpoint that Mountpoint
@@ -610,7 +613,8 @@ impl StsRegions {
     }
 }
 
-/// Whether `profile` sets an STS endpoint in the `sts` entry of its `services` section.
+/// Whether `profile` sets an STS endpoint in the `sts` entry of its `services` section. An entry
+/// that is empty or only whitespace sets none.
 fn has_sts_service_endpoint(profiles: &ProfileSet, profile: &Profile) -> bool {
     let Some(services) = profile.get("services") else {
         return false;
@@ -621,7 +625,12 @@ fn has_sts_service_endpoint(profiles: &ProfileSet, profile: &Profile) -> bool {
         .property_name("sts")
         .sub_property_name("endpoint_url")
         .build()
-        .is_ok_and(|key| profiles.other_sections().get(&key).is_some())
+        .is_ok_and(|key| {
+            profiles
+                .other_sections()
+                .get(&key)
+                .is_some_and(|endpoint| !endpoint.trim().is_empty())
+        })
 }
 
 /// Parse the given shared files. A failure counts as no profiles here: the chain reports it when it
