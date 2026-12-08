@@ -179,12 +179,17 @@ where
     }
 
     /// Start a new incremental upload.
+    ///
+    /// `checksum_algorithm` is the algorithm that an earlier request used for its appends, as returned
+    /// by [AppendUploadRequest::complete]. If it is `None`, an append to an existing object first looks
+    /// the algorithm up with a HeadObject request, which also checks `initial_etag`.
     pub fn start_incremental_upload(
         &self,
         bucket: String,
         key: String,
         initial_offset: u64,
         initial_etag: Option<ETag>,
+        checksum_algorithm: Option<Option<ChecksumAlgorithm>>,
     ) -> AppendUploadRequest<Client> {
         // Limit the queue capacity to hold buffers for a total of at most
         // MAX_BYTES_IN_QUEUE, but ensure it allows at least 1 buffer.
@@ -194,6 +199,7 @@ where
             key,
             initial_offset,
             initial_etag,
+            checksum_algorithm,
             server_side_encryption: self.server_side_encryption.clone(),
             default_checksum_algorithm: self.default_checksum_algorithm.clone(),
             capacity,

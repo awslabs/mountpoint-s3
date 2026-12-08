@@ -64,7 +64,21 @@ cargo build --release --bin mount-s3
 
 %cargo_license_summary
 %{cargo_license} > LICENSE.dependencies
-%cargo_vendor_manifest
+# %%cargo_vendor_manifest without --all-features, since mount-s3 is built with the default features
+(
+set -euo pipefail
+%{__cargo} tree \
+    --workspace \
+    --offline \
+    --edges normal,build \
+    --no-dedupe \
+    --prefix none \
+    --format "{p}" \
+    | grep -v "$(pwd)" \
+    | sed -e "s: (proc-macro)::" \
+    | sort -u \
+    > cargo-vendor.txt
+)
 
 %install
 mkdir -p %{buildroot}/%{_bindir}

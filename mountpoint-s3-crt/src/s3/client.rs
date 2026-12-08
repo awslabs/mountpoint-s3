@@ -1193,9 +1193,9 @@ impl Client {
         let mut num_requests_network_io: u32 = 0;
         if meta_request_type == aws_s3_meta_request_type::AWS_S3_META_REQUEST_TYPE_MAX {
             let max_req_type = aws_s3_meta_request_type::AWS_S3_META_REQUEST_TYPE_MAX as usize;
-            for i in 0..max_req_type {
+            for meta_request_atomic in client.stats.num_requests_network_io.iter().take(max_req_type) {
                 // SAFETY: these atomics are known to be integers, and `client` is valid
-                let n = unsafe { aws_atomic_load_int(&client.stats.num_requests_network_io[i]) } as u32;
+                let n = unsafe { aws_atomic_load_int(meta_request_atomic) } as u32;
                 num_requests_network_io += n;
             }
         } else {

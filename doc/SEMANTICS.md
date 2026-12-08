@@ -213,13 +213,14 @@ but with some limitations:
   * Only sequential writes at the end of the file are allowed. Setting the `O_APPEND` flag on open will enforce this behavior, but is not required by Mountpoint.
   * You cannot append to files that are currently being read, renamed or overwritten.
   * The data is uploaded incrementally to S3 in fixed-size parts (controlled by `--write-part-size`).
-  * Synchronization operations (`fsync`, `fdatasync`) trigger the upload of the appended parts and do allow to continue writing.
+  * Synchronization operations (`fsync`, `fdatasync`) trigger the upload of the appended parts. When the upload succeeds, writing can continue.
   * Parts successfully appended to an object are visible as the whole (appended) object to other S3 clients.
+  * If a synchronization operation or a `close` fails to upload the appended parts, later writes to the same file handle fail. The file then contains only the parts appended before the failure.
 
 `close` also generally completes the upload of the object and reports an error if not successful. However,
 if the file is empty or if `close` is invoked by a different process than the one that originally opened it, 
 `close` returns immediately and the upload is only completed asynchronously _after_ the last reference to the
-file is closed or when a new handle is opened to read/write to the file. 
+file is closed, or when the file is opened, renamed or deleted, or another file is renamed onto it. 
 These exceptions allow Mountpoint to support common usage patterns seen in tools like `dd`, `touch`, or in shell redirection, that hold multiple references to an open file and keep writing to one after closing another.
 
 Space allocation operations (`fallocate`, `posix_fallocate`) are not supported.
@@ -236,10 +237,11 @@ However, if the file is empty, or if `close` is invoked by a different process t
 `close` returns immediately and the upload is only completed asynchronously _after_ the last reference to the file is closed.
 This is done to support common usage patterns that hold multiple references to an open file and keep writing to one after closing another.
 
-In cases where `close` deferred the upload, a subsequent new call to `open` (for reading or writing) on the same file will ensure that the upload to S3 is completed before proceeding.
-Duplicate references to the original writer will be invalidated by a new `open`, and any subsequent writes to them will start to fail (with the `EBADF: file handle has been invalidated by a newer handle opened` error).
+In cases where `close` deferred the upload, a subsequent new call to `open` (for reading or writing), `rename` or delete of the same file, or a `rename` onto it, will ensure that the upload to S3 is completed before proceeding.
+If that upload fails, the operation sees the file as it was last uploaded. A new file that was never uploaded no longer exists. A `close` or `fsync` on the remaining references to the original writer reports the error.
+Duplicate references to the original writer will be invalidated by any of these operations, and any subsequent writes to them will start to fail (with the `EBADF: file handle has been invalidated by a newer handle opened` error).
 
-However, a `write` to a duplicate reference after the original `close`, but __before__ a new `open`, will succeed, marking the writer as still active. `open` requests for a reader/writer will return an `EPERM` error, since the file is already being written to.
+However, a `write` to a duplicate reference after the original `close`, but __before__ any of these operations, will succeed, marking the writer as still active. `open` requests for a reader/writer, `rename` and delete requests will return an `EPERM` error, since the file is already being written to.
 
 An `open` for writing request made for a file once _all_ its existing readers are closed will invalidate the duplicate references to the previous readers, and any subsequent reads to them will start to fail (with the `EBADF: file handle has been invalidated by a newer handle opened` error).
 
@@ -256,6 +258,7 @@ the following behavior:
 
 * For files not yet committed to S3 or those being renamed, the client does not permit `unlink` operations.
 * The file should be closed and thus committed to S3, at which point an `unlink` can be performed on the remote file.
+* If `close` deferred the upload of the file (see [Close and re-open](#close-and-re-open)), the `unlink` first completes the upload.
 * For files already committed to S3, the client _immediately_ deletes the corresponding object from S3,
   and removes the file from its directory.
 * If there are still open file handles to the file, future reads to them may eventually fail.
@@ -302,6 +305,7 @@ On Amazon S3 directory buckets in S3 Express One Zone, renaming individual files
   at mount time and the system call does not specify the `RENAME_NOREPLACE` flag.
 * For files currently open for writing or not yet committed to S3, the client does not permit `rename` or `renameat2` operations.
   Similarly, if the destination file of a rename operation is open for writing or not yet committed to S3, the rename will be rejected.
+* If `close` deferred the upload of the file or of the destination (see [Close and re-open](#close-and-re-open)), the rename first completes the upload.
 * For files not open for writing, the client _immediately_ renames the corresponding S3 object,
   and moves the file in the local file system representation.
 * Mountpoint does not support `rename` or `renameat2` where `RENAME_EXCHANGE` is specified, as exchanging two objects is not supported by Amazon S3.
@@ -342,6 +346,6 @@ Mountpoint provides strong read-after-write consistency for new object creation 
 * A process opens a file with Mountpoint, then replaces the object in your S3 bucket using another client, and then reads from the open file. The process will either read the old data or the read will fail. The process can see the new data by opening the file again.
 * A process replaces an existing object in your S3 bucket using another client, and then queries the object’s metadata with Mountpoint using the `stat` system call. The returned metadata could reflect either the old or new object for up to 1 second after the PutObject request.
 * A process writes a new object to your S3 bucket, using either Mountpoint or another client, and then lists the directory the object is in with Mountpoint. The new object will appear in the list.
-* A process deletes an existing object from your S3 bucket using another client, and then tries to open the object with Mountpoint and read from it. The open operation will fail.
+* A process deletes an existing object from your S3 bucket using another client, and then tries to open the object with Mountpoint and read from it. The open operation will fail. An open with `O_CREAT` for writing creates a new file instead.
 * A process deletes an existing object from your S3 bucket, using either Mountpoint or another client, and then lists the directory the object was previously in with Mountpoint. The object will not appear in the list.
 * A process deletes an existing object from your S3 bucket using another client, and then queries the object’s metadata with Mountpoint using the `stat` system call. The returned metadata could reflect the old object for up to 1 second after the DeleteObject request.

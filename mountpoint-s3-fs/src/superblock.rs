@@ -140,9 +140,14 @@ pub struct PendingRenameGuard<'a> {
 }
 
 impl<'a> PendingRenameGuard<'a> {
-    /// Take an inode and, if (and only if) currently in Remote state, transition into `PendingRename`.
+    /// Take an inode and, if (and only if) currently in Remote state without a pending upload,
+    /// transition into `PendingRename`.
     fn try_transition(inode: &'a Inode) -> Result<Self, InodeError> {
         let mut locked = inode.get_mut_inode_state()?;
+        // A file with a pending upload is still being written.
+        if locked.pending_upload_hook.is_some() {
+            return Err(InodeError::RenameNotPermittedWhileWriting(inode.err()));
+        }
         match locked.write_status {
             WriteStatus::LocalUnopened | WriteStatus::LocalOpenForWriting | WriteStatus::PendingRename => {
                 return Err(InodeError::RenameNotPermittedWhileWriting(inode.err()));
@@ -343,6 +348,26 @@ impl<OC: MetadataClient> Superblock<OC> {
         Ok(handle_id)
     }
 
+    /// Wait for the pending upload of `inode`, if any, to complete. The wait first removes an inactive
+    /// writer and makes the file remote. The writer can then no longer write. A failed upload is only
+    /// logged: the file is then as it was last uploaded.
+    async fn wait_for_pending_upload(&self, inode: &Inode) -> Result<(), InodeError> {
+        let hook = {
+            let mut locked_inode = inode.get_mut_inode_state()?;
+            let Some(hook) = locked_inode.pending_upload_hook.clone() else {
+                return Ok(());
+            };
+            if self.inner.open_handles.try_remove_inactive_writer(&locked_inode) {
+                locked_inode.write_status = WriteStatus::Remote;
+            }
+            hook
+        };
+        if let Err(err) = hook.wait_for_completion().await {
+            warn!(?err, ino = ?inode.ino(), "pending upload failed");
+        }
+        Ok(())
+    }
+
     /// Prepare for an inode to be read.
     /// Configure the inode state to be read-ready, track the new reader in the inode's handles_map,
     /// and return the reference to any pending upload of data to S3 for the inode.
@@ -459,9 +484,6 @@ impl<OC: MetadataClient + Clone> Metablock for Superblock<OC> {
         if src_inode.kind() == InodeKind::Directory {
             return Err(InodeError::CannotRenameDirectory(src_inode.err()));
         }
-        // Check write status from source and set to PendingRename
-        let mut src_status_guard = PendingRenameGuard::try_transition(&src_inode)?;
-
         let dest_inode = self
             .inner
             .lookup_by_name(
@@ -472,19 +494,26 @@ impl<OC: MetadataClient + Clone> Metablock for Superblock<OC> {
             .await
             .ok()
             .map(|looked_up| looked_up.inode);
-        // Check if destination exists and transition to `PendingRename` state if possible.
+        if let Some(inode) = &dest_inode
+            && !allow_overwrite
+        {
+            return Err(InodeError::RenameDestinationExists {
+                dest_key: self.inner.full_key_for_inode(inode).to_string(),
+                src_inode: src_inode.err(),
+            });
+        }
+        // Complete pending uploads once the destination check has passed: a rename that fails it
+        // leaves both files untouched.
+        self.wait_for_pending_upload(&src_inode).await?;
+        if let Some(inode) = &dest_inode {
+            self.wait_for_pending_upload(inode).await?;
+        }
+        // Check write status from source and set to PendingRename
+        let mut src_status_guard = PendingRenameGuard::try_transition(&src_inode)?;
+        // Transition the destination to `PendingRename` state if possible.
         let dest_status_guard = dest_inode
             .as_ref()
-            .map(|inode| {
-                if !allow_overwrite {
-                    return Err(InodeError::RenameDestinationExists {
-                        dest_key: self.inner.full_key_for_inode(inode).to_string(),
-                        src_inode: src_inode.err(),
-                    });
-                }
-
-                PendingRenameGuard::try_transition(inode)
-            })
+            .map(PendingRenameGuard::try_transition)
             .transpose()?;
 
         let src_key = self.inner.full_key_for_inode(&src_inode);
@@ -682,9 +711,14 @@ impl<OC: MetadataClient + Clone> Metablock for Superblock<OC> {
         if inode.kind() == InodeKind::Directory {
             return Err(InodeError::IsDirectory(inode.err()));
         }
+        self.wait_for_pending_upload(&inode).await?;
 
         let write_status = {
             let inode_state = inode.get_inode_state()?;
+            // A file with a pending upload is still being written.
+            if inode_state.pending_upload_hook.is_some() {
+                return Err(InodeError::UnlinkNotPermittedWhileWriting(inode.err()));
+            }
             inode_state.write_status
         };
 
@@ -805,90 +839,106 @@ impl<OC: MetadataClient + Clone> Metablock for Superblock<OC> {
         write_handle_limiter: Option<&WriteHandleLimiter>,
     ) -> Result<NewHandle, InodeError> {
         let force_revalidate_if_remote = !self.inner.config.cache_config.serve_lookup_from_cache || flags.direct_io();
-        let looked_up_inode = self.getattr_with_inode(ino, force_revalidate_if_remote).await?;
-        match looked_up_inode.inode.kind() {
-            InodeKind::Directory => return Err(InodeError::IsDirectory(looked_up_inode.inode.err())),
-            InodeKind::File => (),
-        }
+        let mut write_slot: Option<WriteHandleSlot> = None;
+        let mut reopened = false;
+        loop {
+            let looked_up_inode = match self.getattr_with_inode(ino, force_revalidate_if_remote).await {
+                Ok(looked_up_inode) => looked_up_inode,
+                // The file was deleted from the bucket or the upload that would have created it
+                // failed. `ESTALE` makes the kernel look up the file again, which lets an open with
+                // `O_CREAT` create it.
+                Err(InodeError::FileDoesNotExist(name, parent)) => return Err(InodeError::StaleFile(name, parent)),
+                Err(err) => return Err(err),
+            };
+            match looked_up_inode.inode.kind() {
+                InodeKind::Directory => return Err(InodeError::IsDirectory(looked_up_inode.inode.err())),
+                InodeKind::File => (),
+            }
 
-        let mode = if flags.contains(OpenFlags::O_RDWR) {
-            if looked_up_inode.write_status == WriteStatus::LocalUnopened
-                || (write_mode.allow_overwrite && flags.contains(OpenFlags::O_TRUNC))
-                || (write_mode.incremental_upload && flags.contains(OpenFlags::O_APPEND))
-            {
-                // If the file is new, or if it was opened in truncate or in append mode,
-                // we know it should be a write handle.
-                debug!("open choosing write handle for O_RDWR");
+            let mode = if flags.contains(OpenFlags::O_RDWR) {
+                if looked_up_inode.write_status == WriteStatus::LocalUnopened
+                    || (write_mode.allow_overwrite && flags.contains(OpenFlags::O_TRUNC))
+                    || (write_mode.incremental_upload && flags.contains(OpenFlags::O_APPEND))
+                {
+                    // If the file is new, or if it was opened in truncate or in append mode,
+                    // we know it should be a write handle.
+                    debug!("open choosing write handle for O_RDWR");
+                    ReadWriteMode::Write
+                } else {
+                    // Otherwise, it should be a read handle.
+                    debug!("open choosing read handle for O_RDWR");
+                    ReadWriteMode::Read
+                }
+            } else if flags.contains(OpenFlags::O_WRONLY) {
                 ReadWriteMode::Write
             } else {
-                // Otherwise, it should be a read handle.
-                debug!("open choosing read handle for O_RDWR");
                 ReadWriteMode::Read
-            }
-        } else if flags.contains(OpenFlags::O_WRONLY) {
-            ReadWriteMode::Write
-        } else {
-            ReadWriteMode::Read
-        };
-
-        if matches!(mode, ReadWriteMode::Read) && !looked_up_inode.stat.is_readable {
-            return Err(InodeError::FlexibleRetrievalObjectNotAccessible(
-                looked_up_inode.inode.err(),
-            ));
-        }
-
-        // Reserve a write-handle slot *before* mutating or locking inode.
-        let write_slot: Option<WriteHandleSlot> = match (&mode, write_handle_limiter) {
-            (ReadWriteMode::Write, Some(limiter)) => {
-                Some(limiter.try_acquire().map_err(InodeError::WriteHandleLimitExceeded)?)
-            }
-            _ => None,
-        };
-
-        let inode = looked_up_inode.inode;
-        let (pending_upload_hook, inode_lookup) = {
-            let mut locked_inode = inode.get_mut_inode_state()?;
-
-            let pending_upload_hook = match mode {
-                ReadWriteMode::Read => self.start_reading(&mut locked_inode, inode.clone(), fh)?,
-                ReadWriteMode::Write => {
-                    let is_truncate = flags.contains(OpenFlags::O_TRUNC);
-                    self.start_writing(&mut locked_inode, inode.clone(), write_mode, is_truncate, fh)?
-                }
             };
 
-            let inode_lookup = Lookup::new(
-                inode.ino(),
-                locked_inode.stat.clone(),
-                inode.kind(),
-                Some(S3Location::new(self.inner.s3_path.clone(), inode.valid_key().clone())),
-            );
+            if matches!(mode, ReadWriteMode::Read) && !looked_up_inode.stat.is_readable {
+                return Err(InodeError::FlexibleRetrievalObjectNotAccessible(
+                    looked_up_inode.inode.err(),
+                ));
+            }
 
-            (pending_upload_hook, inode_lookup)
-        };
+            // Reserve a write-handle slot *before* mutating or locking inode.
+            if let (ReadWriteMode::Write, Some(limiter), None) = (&mode, write_handle_limiter, &write_slot) {
+                write_slot = Some(limiter.try_acquire().map_err(InodeError::WriteHandleLimitExceeded)?);
+            }
 
-        let lookup = if let Some(upload_hook) = pending_upload_hook {
-            if let Some(lookup_after_upload) = upload_hook.wait_for_completion().await? {
-                lookup_after_upload
-            } else {
-                // Return up-to-date lookup.
-                let locked_inode = inode.get_inode_state()?;
-                Lookup::new(
+            let inode = looked_up_inode.inode;
+            let (pending_upload_hook, inode_lookup) = {
+                let mut locked_inode = inode.get_mut_inode_state()?;
+
+                let pending_upload_hook = match mode {
+                    ReadWriteMode::Read => self.start_reading(&mut locked_inode, inode.clone(), fh)?,
+                    ReadWriteMode::Write => {
+                        let is_truncate = flags.contains(OpenFlags::O_TRUNC);
+                        self.start_writing(&mut locked_inode, inode.clone(), write_mode, is_truncate, fh)?
+                    }
+                };
+
+                let inode_lookup = Lookup::new(
                     inode.ino(),
                     locked_inode.stat.clone(),
                     inode.kind(),
                     Some(S3Location::new(self.inner.s3_path.clone(), inode.valid_key().clone())),
-                )
-            }
-        } else {
-            inode_lookup
-        };
+                );
 
-        Ok(NewHandle {
-            lookup,
-            mode,
-            write_slot,
-        })
+                (pending_upload_hook, inode_lookup)
+            };
+
+            let lookup = match pending_upload_hook {
+                None => inode_lookup,
+                Some(upload_hook) => match upload_hook.wait_for_completion().await {
+                    Ok(Some(lookup_after_upload)) => lookup_after_upload,
+                    // The pending upload failed and returned the file to its remote state. Open the
+                    // file once more in that state.
+                    Err(err) if !reopened => {
+                        warn!(?err, ?ino, "pending upload failed");
+                        reopened = true;
+                        continue;
+                    }
+                    Ok(None) => {
+                        // Return up-to-date lookup.
+                        let locked_inode = inode.get_inode_state()?;
+                        Lookup::new(
+                            inode.ino(),
+                            locked_inode.stat.clone(),
+                            inode.kind(),
+                            Some(S3Location::new(self.inner.s3_path.clone(), inode.valid_key().clone())),
+                        )
+                    }
+                    Err(err) => return Err(err),
+                },
+            };
+
+            return Ok(NewHandle {
+                lookup,
+                mode,
+                write_slot,
+            });
+        }
     }
 
     async fn inc_file_size(&self, ino: INodeNo, len: usize) -> Result<usize, InodeError> {
@@ -904,8 +954,8 @@ impl<OC: MetadataClient + Clone> Metablock for Superblock<OC> {
 
     /// Concludes a writing operation for a file handle and marks the inode closed for writing anymore.
     ///
-    /// Transitions the inode and all its ancestor directories from local writing state to remote
-    /// state as needed.
+    /// Transitions the inode and, after a successful upload, all its ancestor directories from local
+    /// writing state to remote state as needed.
     /// Updates the inode with the latest state in S3 and invalidates the closed writer-handle.
     async fn finish_writing(&self, ino: INodeNo, etag: Option<ETag>, fh: FileHandle) -> Result<Lookup, InodeError> {
         let inode = self.inner.get(ino)?;
@@ -946,6 +996,7 @@ impl<OC: MetadataClient + Clone> Metablock for Superblock<OC> {
                 // existing lookup) but invalidates the inode's stats instead, so that we refresh
                 // them from S3 when next queried.
 
+                let uploaded = etag.is_some();
                 if let Some(etag) = etag {
                     // Upload succeeded (with the new `etag`)
                     //
@@ -966,7 +1017,10 @@ impl<OC: MetadataClient + Clone> Metablock for Superblock<OC> {
                 }
 
                 // Walk up the ancestors from parent to first remote ancestor to transition
-                // the inode and all "local" containing directories to "remote".
+                // the inode and all "local" containing directories to "remote". After a failed
+                // upload, only detach the inode from its parent: the local directories stay as
+                // they were before the file was created. If an incremental upload had already
+                // appended parts, a lookup that finds them in S3 makes the directories remote.
                 let children_inos = std::iter::once(inode.ino()).chain(ancestors.iter().map(|ancestor| ancestor.ino()));
                 for (ancestor_state, child_ino) in ancestors_states.iter_mut().rev().zip(children_inos) {
                     match &mut ancestor_state.kind_data {
@@ -974,6 +1028,9 @@ impl<OC: MetadataClient + Clone> Metablock for Superblock<OC> {
                         InodeKindData::Directory { writing_children, .. } => {
                             writing_children.remove(&child_ino);
                         }
+                    }
+                    if !uploaded {
+                        break;
                     }
                     ancestor_state.write_status = WriteStatus::Remote;
                 }
@@ -3127,12 +3184,13 @@ mod tests {
         let bucket = Bucket::new("test_bucket").unwrap();
         let mock_bucket = std::sync::Arc::new(MockBucket::config().name(bucket.to_string()).build());
         let superblock = Superblock::new(
-            InMemoryMetadata::new(mock_bucket),
+            InMemoryMetadata::new(mock_bucket.clone()),
             S3Path::new(bucket, Default::default()),
             Default::default(),
         );
 
         let nested_dirs = (0..5).map(|i| format!("level{i}")).collect::<Vec<_>>();
+        let mut dir_inos = Vec::new();
         let leaf_dir_ino = {
             let mut parent_dir_ino = INodeNo::ROOT;
             for dirname in &nested_dirs {
@@ -3149,6 +3207,7 @@ mod tests {
                 );
 
                 parent_dir_ino = dir_lookedup.ino();
+                dir_inos.push(parent_dir_ino);
             }
             parent_dir_ino
         };
@@ -3171,17 +3230,29 @@ mod tests {
             .await
             .expect("should be able to start writing");
 
-        // Invoke [finish_writing], without actually adding the
-        // object to the bucket
+        // Upload the object and invoke [finish_writing] with its ETag.
+        let key = format!("{}/{filename}", nested_dirs.join("/"));
+        let object = MockObject::constant(0xaa, 0, ETag::for_tests());
+        mock_bucket.add_object(&key, object.clone());
         superblock
-            .finish_writing(new_inode.ino(), None, FileHandle(0))
+            .finish_writing(new_inode.ino(), Some(object.etag()), FileHandle(0))
             .await
             .unwrap();
 
-        // All nested dirs disappear
+        // All nested dirs are remote and still exist.
+        for dir_ino in dir_inos {
+            assert_eq!(
+                superblock
+                    .get_write_status(dir_ino)
+                    .expect("should get write status with read lock"),
+                WriteStatus::Remote
+            );
+        }
         let dirname = nested_dirs.first().unwrap();
-        let lookedup = superblock.lookup(INodeNo::ROOT, dirname.as_ref()).await;
-        assert!(matches!(lookedup, Err(InodeError::FileDoesNotExist(_, _))));
+        superblock
+            .lookup(INodeNo::ROOT, dirname.as_ref())
+            .await
+            .expect("the first nested dir should exist");
     }
 
     #[tokio::test]

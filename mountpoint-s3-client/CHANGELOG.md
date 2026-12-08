@@ -1,5 +1,11 @@
 ## Unreleased (v0.24.0)
 
+### Breaking changes
+
+* `S3CrtClient::rename_object` and `S3CrtClient::copy_object` now percent-encode the source key. Callers must pass the plain key, as for the destination key: a source key that the caller percent-encoded is encoded twice. Renames and copies of source keys with non-ASCII characters, a newline, a `%` followed by two hexadecimal digits or other special characters used to fail. Some renames renamed another object instead. ([#2077](https://github.com/awslabs/mountpoint-s3/pull/2077))
+
+### Other changes
+
 * Add `EndpointConfig::disable_s3express_session_auth`, which makes the client sign requests to directory buckets with its own credentials instead of S3 Express session credentials, so that it sends no CreateSession requests. ([#2048](https://github.com/awslabs/mountpoint-s3/pull/2048))
 * Update to latest CRT dependencies.
 
