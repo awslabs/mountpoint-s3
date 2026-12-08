@@ -162,6 +162,7 @@ impl ToErrno for InodeError {
         match self {
             InodeError::ClientError { .. } => Errno::EIO,
             InodeError::FileDoesNotExist(_, _) => Errno::ENOENT,
+            InodeError::StaleFile(_, _) => Errno::ESTALE,
             InodeError::InodeDoesNotExist(_) => Errno::ENOENT,
             InodeError::InvalidFileName(_) => Errno::EINVAL,
             InodeError::NotADirectory(_) => Errno::ENOTDIR,

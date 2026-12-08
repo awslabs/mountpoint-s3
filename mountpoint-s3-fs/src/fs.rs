@@ -9,19 +9,17 @@ use fuser::{BsdFileFlags, FileAttr, FopenFlags, Generation, InitFlags, KernelCon
 use mountpoint_s3_client::ObjectClient;
 use thiserror::Error;
 use time::OffsetDateTime;
-use tracing::{Level, debug, trace};
+use tracing::{Level, debug, error, trace};
 
 use crate::async_util::Runtime;
 use crate::logging;
 use crate::memory::PagedPool;
 use crate::memory::WriteHandleLimiter;
-use crate::metablock::{
-    AddDirEntry, AddDirEntryResult, InodeInformation, Metablock, NewHandle, PendingUploadHook, ReadWriteMode,
-};
+use crate::metablock::{AddDirEntry, AddDirEntryResult, InodeInformation, Metablock, PendingUploadHook, ReadWriteMode};
 pub use crate::metablock::{INodeNo, InodeError, InodeKind};
 use crate::prefetch::{Prefetcher, PrefetcherBuilder};
 use crate::sync::atomic::{AtomicU64, Ordering};
-use crate::sync::{Arc, AsyncMutex, AsyncRwLock};
+use crate::sync::{Arc, AsyncRwLock};
 use crate::upload::{Uploader, UploaderConfig};
 
 mod config;
@@ -377,23 +375,7 @@ where
         }
 
         let fh = self.next_handle(); // TODO: can we delay obtaining the next handle until we know we are creating a new file handle?
-        let write_mode = self.config.write_mode();
-        let NewHandle {
-            lookup,
-            mode,
-            write_slot,
-        } = self
-            .metablock
-            .open_handle(ino, fh, &write_mode, flags, self.write_handle_limiter.as_ref())
-            .await?;
-        let state = FileHandleState::new(mode, &lookup, write_slot, flags, self).await?;
-        let handle = FileHandle {
-            ino,
-            location: lookup.try_into_s3_location()?,
-            open_pid: pid,
-            state: AsyncMutex::new(state),
-        };
-        debug!(%fh, %ino, "new {:?} file handle created", mode);
+        let handle = self.open_file_handle(ino, fh, flags, pid).await?;
         self.file_handles.write().await.insert(fh, Arc::new(handle));
         let reply_flags = if flags.direct_io() {
             FopenFlags::FOPEN_DIRECT_IO
@@ -401,6 +383,44 @@ where
             FopenFlags::empty()
         };
         Ok(Opened { fh, flags: reply_flags })
+    }
+
+    /// Open the file handle `fh` on `ino`. If the file handle cannot be created, release the reader
+    /// or writer that the metablock registered for it.
+    async fn open_file_handle(
+        &self,
+        ino: INodeNo,
+        fh: fuser::FileHandle,
+        flags: OpenFlags,
+        pid: u32,
+    ) -> Result<FileHandle<Client>, Error> {
+        let new_handle = self
+            .metablock
+            .open_handle(
+                ino,
+                fh,
+                &self.config.write_mode(),
+                flags,
+                self.write_handle_limiter.as_ref(),
+            )
+            .await?;
+        let mode = new_handle.mode;
+        match FileHandle::new(new_handle, flags, pid, self).await {
+            Ok(handle) => {
+                debug!(%fh, %ino, "new {:?} file handle created", mode);
+                Ok(handle)
+            }
+            Err(err) => {
+                let release_err = match mode {
+                    ReadWriteMode::Read => self.metablock.finish_reading(ino, fh).await.err(),
+                    ReadWriteMode::Write => self.metablock.finish_writing(ino, None, fh).await.err(),
+                };
+                if let Some(release_err) = release_err {
+                    error!(?release_err, %ino, "error releasing a file handle that failed to open");
+                }
+                Err(err)
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)] // We don't get to choose this interface
@@ -853,9 +873,15 @@ mod tests {
 
     use fuser::FileType;
     use futures::executor::ThreadPool;
-    use mountpoint_s3_client::mock_client::{MockClient, MockObject};
+    use futures::poll;
+    use mountpoint_s3_client::error::ObjectClientError;
+    use mountpoint_s3_client::failure_client::{
+        CountdownFailureClient, CountdownFailureConfig, countdown_failure_client,
+    };
+    use mountpoint_s3_client::mock_client::{MockBucket, MockClient, MockClientError, MockObject};
     use mountpoint_s3_client::types::{ETag, GetObjectParams, HeadObjectParams};
-    use test_case::test_case;
+    use std::pin::pin;
+    use test_case::{test_case, test_matrix};
 
     #[tokio::test]
     async fn test_open_with_corrupted_sse() {
@@ -925,6 +951,60 @@ mod tests {
             format!("{err}"),
             "put failed to start: SSE settings corrupted: Checksum mismatch. expected: Crc32c(752912206), actual: Crc32c(1265531471)"
         );
+    }
+
+    /// Whether the file that a test writes exists in S3 before.
+    #[derive(Debug, Clone, Copy)]
+    enum TestFile {
+        New,
+        Existing,
+    }
+
+    /// The entry of the file that a test writes, which is a new file or the object of `setup_mock_client`.
+    async fn test_file_entry<Client>(test_name: &str, fs: &S3Filesystem<Client>, file: TestFile) -> Entry
+    where
+        Client: ObjectClient + Clone + Send + Sync + 'static,
+    {
+        match file {
+            TestFile::New => setup_file(test_name, fs).await,
+            TestFile::Existing => {
+                let dir_ino = fs.lookup(INodeNo::ROOT, "dir1".as_ref()).await.unwrap().attr.ino;
+                fs.lookup(dir_ino, format!("{test_name}1.txt").as_ref()).await.unwrap()
+            }
+        }
+    }
+
+    /// A failed open for writing leaves the file as it is in S3. A new file no longer exists. An
+    /// existing object can be read.
+    #[test_case(TestFile::New; "new file")]
+    #[test_case(TestFile::Existing; "existing object")]
+    #[tokio::test]
+    async fn test_failed_open_for_writing_releases_the_file(file: TestFile) {
+        let test_name = "test_failed_open_for_writing_releases_the_file";
+        let mut fs = setup_mock_fs(test_name, true, false);
+        let ino = test_file_entry(test_name, &fs, file).await.attr.ino;
+
+        // Make starting the upload fail.
+        fs.uploader
+            .corrupt_sse(Some("aws:kmr".to_owned()), Some("some_key_alias".to_owned()));
+        fs.open(ino, OpenFlags::O_WRONLY | OpenFlags::O_TRUNC, 0)
+            .await
+            .expect_err("open should fail to start the upload");
+
+        match file {
+            TestFile::New => {
+                let err = fs
+                    .getattr(ino)
+                    .await
+                    .expect_err("a file that was never uploaded should not exist");
+                assert_eq!(i32::from(err.errno), libc::ENOENT);
+            }
+            TestFile::Existing => {
+                fs.open(ino, OpenFlags::empty(), 0)
+                    .await
+                    .expect("open for reading should succeed");
+            }
+        }
     }
 
     #[tokio::test]
@@ -1169,8 +1249,10 @@ mod tests {
     #[tokio::test]
     async fn test_append_to_existing_empty_object_is_conditional() {
         let test_name = "test_append_to_existing_empty_object_is_conditional";
-        let (fs, client) = setup_mock_fs_and_client_with_config(
-            test_name,
+        let client = setup_mock_client(test_name);
+        let fs = setup_fs_with_client(
+            client.clone(),
+            client.mock_bucket(),
             S3FilesystemConfig {
                 incremental_upload: true,
                 ..Default::default()
@@ -1217,15 +1299,17 @@ mod tests {
     #[tokio::test]
     async fn test_append_after_flushing_truncated_file_is_conditional() {
         let test_name = "test_append_after_flushing_truncated_file_is_conditional";
-        let (fs, client) = setup_mock_fs_and_client_with_config(
-            test_name,
+        let client = setup_mock_client(test_name);
+        let fs = setup_fs_with_client(
+            client.clone(),
+            client.mock_bucket(),
             S3FilesystemConfig {
                 allow_overwrite: true,
                 incremental_upload: true,
                 ..Default::default()
             },
         );
-        // The pre-existing 15-byte object seeded by `setup_mock_fs_and_client_with_config`.
+        // The pre-existing 15-byte object added by `setup_mock_client`.
         let (_dir_ino, file_ino) = lookup_dir_and_file(test_name, &fs).await;
         let key = format!("dir1/{test_name}1.txt");
         assert_eq!(object_size(&client, &key).await, 15);
@@ -1273,8 +1357,10 @@ mod tests {
     #[tokio::test]
     async fn test_append_after_flushing_empty_file(racing_writer: bool) {
         let test_name = "test_append_after_flushing_empty_file";
-        let (fs, client) = setup_mock_fs_and_client_with_config(
-            test_name,
+        let client = setup_mock_client(test_name);
+        let fs = setup_fs_with_client(
+            client.clone(),
+            client.mock_bucket(),
             S3FilesystemConfig {
                 incremental_upload: true,
                 ..Default::default()
@@ -1333,7 +1419,467 @@ mod tests {
         }
     }
 
-    async fn setup_file(test_name: &str, fs: &S3Filesystem<MockClient>) -> Entry {
+    /// A failed commit of an incremental upload leaves the file as it is in S3. A new file no longer
+    /// exists. An existing object keeps its size in S3.
+    #[test_case(TestFile::New; "new file")]
+    #[test_case(TestFile::Existing; "existing object")]
+    #[tokio::test]
+    async fn test_file_after_failed_commit(file: TestFile) {
+        let test_name = "test_file_after_failed_commit";
+        // Fail the first PutObject, which is the commit.
+        let put_single_failures =
+            HashMap::from([(1, ObjectClientError::ClientError(MockClientError("put failed".into())))]);
+        let client = setup_mock_client(test_name);
+        let failing_client = Arc::new(countdown_failure_client(
+            client.clone(),
+            CountdownFailureConfig {
+                put_single_failures,
+                ..Default::default()
+            },
+        ));
+        let fs = setup_fs_with_client(
+            failing_client,
+            client.mock_bucket(),
+            S3FilesystemConfig {
+                incremental_upload: true,
+                ..Default::default()
+            },
+        );
+        let entry = test_file_entry(test_name, &fs, file).await;
+        let ino = entry.attr.ino;
+
+        let fd = fs
+            .open(ino, OpenFlags::O_WRONLY, 0)
+            .await
+            .expect("open for writing should succeed");
+        fs.write(
+            ino,
+            fd.fh,
+            entry.attr.size,
+            APPENDED_CONTENT,
+            fuser::WriteFlags::empty(),
+            0,
+            None,
+        )
+        .await
+        .expect("buffering a write should succeed");
+        fs.fsync(ino, fd.fh, false)
+            .await
+            .expect_err("committing should fail when PutObject fails");
+
+        let result = fs.getattr(ino).await;
+        match file {
+            TestFile::New => {
+                let err = result.expect_err("a file that was never uploaded should not exist");
+                assert_eq!(i32::from(err.to_errno()), libc::ENOENT);
+            }
+            TestFile::Existing => {
+                let attr = result.expect("the object should still exist").attr;
+                assert_eq!(attr.size, entry.attr.size);
+            }
+        }
+    }
+
+    /// A failed commit of a new file leaves the local directory that contains it, while another new
+    /// file in it is still being written.
+    #[tokio::test]
+    async fn test_local_directory_after_failed_commit() {
+        let test_name = "test_local_directory_after_failed_commit";
+        // Fail the first PutObject, which is the commit.
+        let put_single_failures =
+            HashMap::from([(1, ObjectClientError::ClientError(MockClientError("put failed".into())))]);
+        let client = setup_mock_client(test_name);
+        let failing_client = Arc::new(countdown_failure_client(
+            client.clone(),
+            CountdownFailureConfig {
+                put_single_failures,
+                ..Default::default()
+            },
+        ));
+        let fs = setup_fs_with_client(
+            failing_client,
+            client.mock_bucket(),
+            S3FilesystemConfig {
+                incremental_upload: true,
+                ..Default::default()
+            },
+        );
+        let dir_ino = fs
+            .mkdir(INodeNo::ROOT, "dir".as_ref(), 0o755, 0)
+            .await
+            .expect("mkdir should succeed")
+            .attr
+            .ino;
+
+        let mut fhs = Vec::new();
+        for name in ["a.txt", "b.txt"] {
+            let ino = fs
+                .mknod(dir_ino, name.as_ref(), libc::S_IFREG | libc::S_IRWXU, 0, 0)
+                .await
+                .expect("mknod should succeed")
+                .attr
+                .ino;
+            let fh = fs
+                .open(ino, OpenFlags::O_WRONLY, 0)
+                .await
+                .expect("open for writing should succeed")
+                .fh;
+            fs.write(ino, fh, 0, APPENDED_CONTENT, fuser::WriteFlags::empty(), 0, None)
+                .await
+                .expect("buffering a write should succeed");
+            fhs.push((ino, fh));
+        }
+        let (ino, fh) = fhs[1];
+        fs.fsync(ino, fh, false)
+            .await
+            .expect_err("committing should fail when PutObject fails");
+
+        fs.lookup(INodeNo::ROOT, "dir".as_ref())
+            .await
+            .expect("the local directory should still exist");
+        fs.mknod(dir_ino, "c.txt".as_ref(), libc::S_IFREG | libc::S_IRWXU, 0, 0)
+            .await
+            .expect("creating a file in the local directory should succeed");
+    }
+
+    /// A `flush` from a process other than the opener commits an incremental upload and leaves it
+    /// pending. An open then completes the pending upload, which has nothing left to upload. The
+    /// opener's `close` succeeds, even when a HeadObject request after the commit would fail.
+    #[tokio::test]
+    async fn test_pending_append_after_commit() {
+        let test_name = "test_pending_append_after_commit";
+        // The first HeadObject is the check of the open for appending. Fail the second one, which a
+        // restart of the request after the commit would send.
+        let head_failures = HashMap::from([(2, ObjectClientError::ClientError(MockClientError("head failed".into())))]);
+        let client = setup_mock_client(test_name);
+        let failing_client = Arc::new(countdown_failure_client(
+            client.clone(),
+            CountdownFailureConfig {
+                head_failures,
+                ..Default::default()
+            },
+        ));
+        let fs = setup_fs_with_client(
+            failing_client,
+            client.mock_bucket(),
+            S3FilesystemConfig {
+                incremental_upload: true,
+                ..Default::default()
+            },
+        );
+        let entry = test_file_entry(test_name, &fs, TestFile::Existing).await;
+        let ino = entry.attr.ino;
+
+        let fd = fs
+            .open(ino, OpenFlags::O_WRONLY, 0)
+            .await
+            .expect("open for appending should succeed");
+        fs.write(
+            ino,
+            fd.fh,
+            entry.attr.size,
+            APPENDED_CONTENT,
+            fuser::WriteFlags::empty(),
+            0,
+            None,
+        )
+        .await
+        .expect("buffering a write should succeed");
+        fs.flush(ino, fd.fh, fuser::LockOwner(0), 123)
+            .await
+            .expect("a flush from another process should commit the appended data");
+
+        fs.open(ino, OpenFlags::empty(), 456)
+            .await
+            .expect("open for reading should succeed");
+        fs.flush(ino, fd.fh, fuser::LockOwner(0), 0)
+            .await
+            .expect("the opener's close should succeed");
+    }
+
+    /// A file system over a client that fails to complete the first upload if `upload_fails`. Returns
+    /// it with the entry of a file before a write handle wrote it. A `flush` from a process other than
+    /// the opener left the upload of the handle pending.
+    async fn setup_pending_upload(
+        test_name: &str,
+        file: TestFile,
+        upload_fails: bool,
+    ) -> (
+        S3Filesystem<Arc<CountdownFailureClient<MockClient>>>,
+        Entry,
+        fuser::FileHandle,
+    ) {
+        let put_failures = if upload_fails {
+            // The upload writes the data once, then completes. Fail the completion.
+            HashMap::from([(1, Ok((2, MockClientError("put failed".into()))))])
+        } else {
+            HashMap::new()
+        };
+        let client = setup_mock_client(test_name);
+        let failing_client = Arc::new(countdown_failure_client(
+            client.clone(),
+            CountdownFailureConfig {
+                put_failures,
+                ..Default::default()
+            },
+        ));
+        let fs = setup_fs_with_client(
+            failing_client,
+            client.mock_bucket(),
+            S3FilesystemConfig {
+                allow_delete: true,
+                allow_overwrite: true,
+                ..Default::default()
+            },
+        );
+        let entry = test_file_entry(test_name, &fs, file).await;
+        let ino = entry.attr.ino;
+
+        let fd = fs
+            .open(ino, OpenFlags::O_WRONLY | OpenFlags::O_TRUNC, 0)
+            .await
+            .expect("open for writing should succeed");
+        fs.write(ino, fd.fh, 0, APPENDED_CONTENT, fuser::WriteFlags::empty(), 0, None)
+            .await
+            .expect("buffering a write should succeed");
+        fs.flush(ino, fd.fh, fuser::LockOwner(0), 123)
+            .await
+            .expect("a flush from another process should leave the upload pending");
+        (fs, entry, fd.fh)
+    }
+
+    fn open_flags(mode: ReadWriteMode) -> OpenFlags {
+        match mode {
+            ReadWriteMode::Read => OpenFlags::empty(),
+            ReadWriteMode::Write => OpenFlags::O_WRONLY | OpenFlags::O_TRUNC,
+        }
+    }
+
+    /// Use a handle opened on the file of `entry` after the pending upload of another handle failed.
+    /// A reader sees the file as `entry` describes it.
+    async fn assert_new_handle_works<Client>(
+        fs: &S3Filesystem<Client>,
+        entry: &Entry,
+        fh: fuser::FileHandle,
+        mode: ReadWriteMode,
+    ) where
+        Client: ObjectClient + Clone + Send + Sync + 'static,
+    {
+        let ino = entry.attr.ino;
+        match mode {
+            ReadWriteMode::Read => {
+                let data = fs.read(ino, fh, 0, 4096, 0, None).await.expect("read should succeed");
+                assert_eq!(data.len() as u64, entry.attr.size);
+            }
+            ReadWriteMode::Write => {
+                fs.write(ino, fh, 0, RACING_CONTENT, fuser::WriteFlags::empty(), 0, None)
+                    .await
+                    .expect("write should succeed");
+                fs.flush(ino, fh, fuser::LockOwner(0), 0)
+                    .await
+                    .expect("flush should upload the file");
+            }
+        }
+    }
+
+    /// An open completes the pending upload of a write handle. When the upload fails, the open
+    /// proceeds with the file as it is in S3. The inode of a new file is stale. The opener of the
+    /// write handle sees the failure when it closes the file.
+    #[test_matrix([ReadWriteMode::Read, ReadWriteMode::Write], [TestFile::New, TestFile::Existing])]
+    #[tokio::test]
+    async fn test_open_after_failed_pending_upload(mode: ReadWriteMode, file: TestFile) {
+        let test_name = "test_open_after_failed_pending_upload";
+        let (fs, entry, fh) = setup_pending_upload(test_name, file, true).await;
+        let ino = entry.attr.ino;
+
+        let result = fs.open(ino, open_flags(mode), 0).await;
+        match file {
+            TestFile::New => {
+                let err = result.expect_err("the inode of a file that was never uploaded should be stale");
+                assert_eq!(i32::from(err.to_errno()), libc::ESTALE);
+            }
+            TestFile::Existing => {
+                let new_fh = result.expect("open should succeed after the pending upload failed").fh;
+                assert_new_handle_works(&fs, &entry, new_fh, mode).await;
+            }
+        }
+
+        let err = fs
+            .flush(ino, fh, fuser::LockOwner(0), 0)
+            .await
+            .expect_err("closing the file should report the failed upload");
+        assert_eq!(i32::from(err.to_errno()), libc::EIO);
+    }
+
+    /// An open waits for the pending upload of a write handle. When an `fsync` of that handle fails
+    /// to upload the file in the meantime, the open proceeds with the file as it is in S3.
+    #[test_case(ReadWriteMode::Read; "read")]
+    #[test_case(ReadWriteMode::Write; "write")]
+    #[tokio::test]
+    async fn test_open_waiting_for_failed_fsync(mode: ReadWriteMode) {
+        let test_name = "test_open_waiting_for_failed_fsync";
+        let (fs, entry, fh) = setup_pending_upload(test_name, TestFile::Existing, true).await;
+        let ino = entry.attr.ino;
+
+        // Hold the write handle. The open then waits for its pending upload until `fsync` has taken
+        // the handle.
+        let handle = fs.file_handles.read().await.get(&fh).cloned().unwrap();
+        let handle_state = handle.state.lock().await;
+        let mut open = pin!(fs.open(ino, open_flags(mode), 0));
+        assert!(
+            poll!(&mut open).is_pending(),
+            "the open should wait for the pending upload"
+        );
+        drop(handle_state);
+        fs.fsync(ino, fh, false)
+            .await
+            .expect_err("fsync should fail to upload the file");
+
+        let new_fh = open
+            .await
+            .expect("open should succeed after the pending upload failed")
+            .fh;
+        assert_new_handle_works(&fs, &entry, new_fh, mode).await;
+    }
+
+    /// While an open waits for the pending upload of a write handle, another file is renamed onto the
+    /// file. The rename waits for the upload too, then replaces the file. The opener of the write
+    /// handle sees no failure, because the data is in S3.
+    #[tokio::test]
+    async fn test_rename_onto_file_with_pending_upload() {
+        let test_name = "test_rename_onto_file_with_pending_upload";
+        let (fs, entry, fh) = setup_pending_upload(test_name, TestFile::New, false).await;
+        let ino = entry.attr.ino;
+        let (dir_ino, _) = lookup_dir_and_file(test_name, &fs).await;
+        let (src_name, dst_name) = (format!("{test_name}1.txt"), format!("{test_name}2.txt"));
+
+        // Hold the write handle. The open and the rename then wait for its pending upload.
+        let handle = fs.file_handles.read().await.get(&fh).cloned().unwrap();
+        let handle_state = handle.state.lock().await;
+        let mut open = pin!(fs.open(ino, OpenFlags::empty(), 0));
+        assert!(
+            poll!(&mut open).is_pending(),
+            "the open should wait for the pending upload"
+        );
+        let mut rename = pin!(fs.rename(
+            dir_ino,
+            src_name.as_ref(),
+            dir_ino,
+            dst_name.as_ref(),
+            RenameFlags::empty()
+        ));
+        assert!(
+            poll!(&mut rename).is_pending(),
+            "the rename should wait for the pending upload"
+        );
+        drop(handle_state);
+
+        let (open_result, rename_result) = futures::join!(open, rename);
+        open_result.expect("open should succeed after the upload");
+        rename_result.expect("rename should succeed after the upload");
+        fs.flush(ino, fh, fuser::LockOwner(0), 0)
+            .await
+            .expect("closing the file should succeed after the upload");
+    }
+
+    /// A rename that may not replace an existing file fails without completing the file's pending
+    /// upload. The writer can still write.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn test_rename_noreplace_onto_file_with_pending_upload() {
+        let test_name = "test_rename_noreplace_onto_file_with_pending_upload";
+        let (fs, entry, fh) = setup_pending_upload(test_name, TestFile::New, false).await;
+        let ino = entry.attr.ino;
+        let (dir_ino, _) = lookup_dir_and_file(test_name, &fs).await;
+
+        let err = fs
+            .rename(
+                dir_ino,
+                format!("{test_name}1.txt").as_ref(),
+                dir_ino,
+                format!("{test_name}2.txt").as_ref(),
+                RenameFlags::RENAME_NOREPLACE,
+            )
+            .await
+            .expect_err("rename should fail because the destination exists");
+        assert_eq!(i32::from(err.to_errno()), libc::EEXIST);
+        fs.write(
+            ino,
+            fh,
+            APPENDED_CONTENT.len() as u64,
+            APPENDED_CONTENT,
+            fuser::WriteFlags::empty(),
+            0,
+            None,
+        )
+        .await
+        .expect("the writer should still write");
+    }
+
+    /// A rename of a file whose upload is pending completes the upload, then renames the uploaded file.
+    #[tokio::test]
+    async fn test_rename_file_with_pending_upload() {
+        let test_name = "test_rename_file_with_pending_upload";
+        let (fs, entry, fh) = setup_pending_upload(test_name, TestFile::Existing, false).await;
+        let (dir_ino, _) = lookup_dir_and_file(test_name, &fs).await;
+        let dst_name = format!("{test_name}3.txt");
+
+        fs.rename(
+            dir_ino,
+            format!("{test_name}1.txt").as_ref(),
+            dir_ino,
+            dst_name.as_ref(),
+            RenameFlags::empty(),
+        )
+        .await
+        .expect("rename should succeed after the upload");
+        let renamed = fs.lookup(dir_ino, dst_name.as_ref()).await.unwrap();
+        assert_eq!(renamed.attr.size, APPENDED_CONTENT.len() as u64);
+        let err = fs
+            .write(
+                entry.attr.ino,
+                fh,
+                APPENDED_CONTENT.len() as u64,
+                APPENDED_CONTENT,
+                fuser::WriteFlags::empty(),
+                0,
+                None,
+            )
+            .await
+            .expect_err("the rename should invalidate the writer");
+        assert_eq!(i32::from(err.to_errno()), libc::EBADF);
+        fs.flush(entry.attr.ino, fh, fuser::LockOwner(0), 0)
+            .await
+            .expect("closing the file should succeed after the upload");
+    }
+
+    /// An unlink of a file whose upload is pending completes the upload, then deletes the file. The
+    /// opener's `close` reports whether the upload failed.
+    #[test_case(false; "upload succeeds")]
+    #[test_case(true; "upload fails")]
+    #[tokio::test]
+    async fn test_unlink_file_with_pending_upload(upload_fails: bool) {
+        let test_name = "test_unlink_file_with_pending_upload";
+        let (fs, entry, fh) = setup_pending_upload(test_name, TestFile::Existing, upload_fails).await;
+        let (dir_ino, _) = lookup_dir_and_file(test_name, &fs).await;
+        let name = format!("{test_name}1.txt");
+
+        fs.unlink(dir_ino, name.as_ref())
+            .await
+            .expect("unlink should succeed after the upload");
+        let result = fs.flush(entry.attr.ino, fh, fuser::LockOwner(0), 0).await;
+        assert_eq!(result.is_err(), upload_fails, "close should report a failed upload");
+        let err = fs
+            .lookup(dir_ino, name.as_ref())
+            .await
+            .expect_err("the file should be deleted");
+        assert_eq!(i32::from(err.to_errno()), libc::ENOENT);
+    }
+
+    async fn setup_file<Client>(test_name: &str, fs: &S3Filesystem<Client>) -> Entry
+    where
+        Client: ObjectClient + Clone + Send + Sync + 'static,
+    {
         // Lookup inode of the dir1 directory
         let entry = fs.lookup(INodeNo::ROOT, "dir1".as_ref()).await.unwrap();
         assert_eq!(entry.attr.kind, FileType::Directory);
@@ -1366,26 +1912,38 @@ mod tests {
     }
 
     fn setup_mock_fs_with_config(test_name: &str, fs_config: S3FilesystemConfig) -> S3Filesystem<MockClient> {
-        setup_mock_fs_and_client_with_config(test_name, fs_config).0
+        let client = setup_mock_client(test_name);
+        setup_fs_with_client(client.clone(), client.mock_bucket(), fs_config)
     }
 
-    fn setup_mock_fs_and_client_with_config(
-        test_name: &str,
-        fs_config: S3FilesystemConfig,
-    ) -> (S3Filesystem<MockClient>, MockClient) {
-        let bucket = Bucket::new("bucket").unwrap();
+    /// A mock client for the bucket of the tests, which supports rename, with a 15-byte object at
+    /// `dir1/{test_name}1.txt`.
+    fn setup_mock_client(test_name: &str) -> MockClient {
         let client = MockClient::config()
-            .bucket(bucket.to_string())
+            .bucket("bucket")
             .enable_backpressure(true)
             .initial_read_window_size(1024 * 1024)
             .part_size(1024 * 1024)
+            .enable_rename(true)
             .build();
         // Create "dir1" in the client to avoid creating it locally
         client.add_object(
             &format!("dir1/{}1.txt", test_name),
             MockObject::constant(0xa1, 15, ETag::for_tests()),
         );
+        client
+    }
 
+    /// A file system over `client` for object data and over `mock_bucket` for metadata, for the bucket
+    /// of the tests.
+    fn setup_fs_with_client<Client>(
+        client: Client,
+        mock_bucket: &Arc<MockBucket>,
+        fs_config: S3FilesystemConfig,
+    ) -> S3Filesystem<Client>
+    where
+        Client: ObjectClient + Clone + Send + Sync + 'static,
+    {
         let runtime = Runtime::new(ThreadPool::builder().pool_size(10).create().unwrap());
         let pool = PagedPool::config()
             .with_candidate_sizes([CandidateSize::new(32)])
@@ -1393,15 +1951,14 @@ mod tests {
             .build();
         let prefetcher_builder = Prefetcher::default_builder(client.clone());
         let superblock = Superblock::new(
-            InMemoryMetadata::new(client.mock_bucket().clone()),
-            S3Path::new(bucket, Default::default()),
+            InMemoryMetadata::new(mock_bucket.clone()),
+            S3Path::new(Bucket::new("bucket").unwrap(), Default::default()),
             SuperblockConfig {
                 cache_config: fs_config.cache_config.clone(),
                 s3_personality: fs_config.s3_personality,
             },
         );
-        let fs = S3Filesystem::new(client.clone(), prefetcher_builder, pool, runtime, superblock, fs_config);
-        (fs, client)
+        S3Filesystem::new(client, prefetcher_builder, pool, runtime, superblock, fs_config)
     }
 
     #[test_case(false, true)]
@@ -1431,7 +1988,10 @@ mod tests {
     }
 
     /// Resolve `dir1` and the object inside it that `setup_mock_fs_with_config` creates.
-    async fn lookup_dir_and_file(test_name: &str, fs: &S3Filesystem<MockClient>) -> (INodeNo, INodeNo) {
+    async fn lookup_dir_and_file<Client>(test_name: &str, fs: &S3Filesystem<Client>) -> (INodeNo, INodeNo)
+    where
+        Client: ObjectClient + Clone + Send + Sync + 'static,
+    {
         let dir_ino = fs.lookup(INodeNo::ROOT, "dir1".as_ref()).await.unwrap().attr.ino;
         let file_ino = fs
             .lookup(dir_ino, format!("{test_name}1.txt").as_ref())

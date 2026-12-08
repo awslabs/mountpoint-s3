@@ -24,6 +24,8 @@ pub enum InodeError {
     },
     #[error("file {0:?} does not exist in parent inode {1}")]
     FileDoesNotExist(String, InodeErrorInfo),
+    #[error("file {0:?} no longer exists in parent inode {1}")]
+    StaleFile(String, InodeErrorInfo),
     #[error("inode {0} does not exist")]
     InodeDoesNotExist(INodeNo),
     #[error("invalid file name {0:?}")]

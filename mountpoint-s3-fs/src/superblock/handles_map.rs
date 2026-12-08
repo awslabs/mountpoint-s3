@@ -158,6 +158,23 @@ impl InodeHandleMap {
         false
     }
 
+    /// Remove the current writer if it is inactive.
+    ///
+    /// Return `false` if there is no inactive writer.
+    pub fn try_remove_inactive_writer(&self, locked_inode: &InodeLockedForWriting<'_>) -> bool {
+        let mut handles = self.handles.lock().unwrap();
+        if let Entry::Occupied(mut entry) = handles.entry(locked_inode.ino)
+            && let Some((_, HandleState::Inactive)) = &entry.get().writer
+        {
+            entry.get_mut().writer = None;
+            if entry.get().is_empty() {
+                entry.remove();
+            }
+            return true;
+        }
+        false
+    }
+
     /// Stop tracking the handle information for this inode, and return `true` if there were any
     /// open handles for the inode.
     pub fn remove_inode(&self, ino: INodeNo) -> bool {
