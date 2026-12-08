@@ -212,7 +212,7 @@ impl<W: Work> WorkerPool<W> {
         let Ok(old_count) = self
             .state
             .worker_count
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |i| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |i| {
                 if i < self.max_workers { Some(i + 1) } else { None }
             })
         else {

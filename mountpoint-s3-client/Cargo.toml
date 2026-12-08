@@ -23,7 +23,6 @@ platform-info = "2.1.0"
 regex = "1.12.4"
 serde_json = "1.0.150"
 static_assertions = "1.1.0"
-supports-color = "3.0.2"
 thiserror = "2.0.18"
 time = { version = "0.3.53", features = ["formatting", "parsing"] }
 tracing = { version = "0.1.44", default-features = false, features = ["std", "log"] }
@@ -52,6 +51,7 @@ rcgen = "0.14.8"
 rustls = "0.23.40"
 rustls-pki-types = { version = "1.14.1", features = ["std", "alloc"] }
 rusty-fork = "0.3.1"
+supports-color = "3.0.2"
 tempfile = "3.27.0"
 test-case = "3.3.1"
 tikv-jemallocator = "0.7.0"
