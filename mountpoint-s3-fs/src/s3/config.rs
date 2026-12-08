@@ -340,7 +340,8 @@ impl ClientConfig {
             sdk_client_config = sdk_client_config.network_interface_names(interfaces);
         }
         let sdk_client = build_sdk_client(&sdk_client_config).context("Failed to create the S3 metadata client")?;
-        let mut metadata_client = SdkMetadataClient::new(sdk_client, tokio_handle);
+        let mut metadata_client = SdkMetadataClient::new(sdk_client, tokio_handle)
+            .max_requests_in_flight(requests_in_flight_for_throughput(self.throughput_target.value()));
         if self.requester_pays {
             metadata_client = metadata_client.request_payer("requester");
         }
@@ -444,15 +445,34 @@ async fn validate_client_for_bucket(
     }
 }
 
+/// The number of requests to send at once for a throughput target of `throughput_target_gbps`:
+/// one per 0.4 Gbps, rounded up, from 10 to 10,000. The CRT client sizes its connections the same
+/// way for a positive target (`aws_s3_client_new` and `s_get_ideal_connection_number_from_throughput`
+/// in aws-c-s3's `source/s3_client.c`).
+fn requests_in_flight_for_throughput(throughput_target_gbps: f64) -> NonZeroUsize {
+    let requests = ((throughput_target_gbps / 0.4).ceil() as usize).clamp(10, 10_000);
+    NonZeroUsize::new(requests).expect("at least 10")
+}
+
 #[cfg(test)]
 mod tests {
     use rusty_fork::rusty_fork_test;
+    use test_case::test_case;
 
     use super::*;
     use crate::memory::{CandidateSize, PagedPool};
     use crate::s3::{Bucket, Prefix};
     use crate::superblock::MetadataClient as _;
     use tokio::runtime::{Builder, Runtime};
+
+    #[test_case(1.0 => 10; "at least 10")]
+    #[test_case(10.0 => 25; "default target")]
+    #[test_case(15.0 => 38; "rounded up")]
+    #[test_case(100.0 => 250; "large instance")]
+    #[test_case(5000.0 => 10_000; "at most 10000")]
+    fn test_requests_in_flight_for_throughput(throughput_target_gbps: f64) -> usize {
+        requests_in_flight_for_throughput(throughput_target_gbps).get()
+    }
 
     #[test]
     fn test_read_part_size_within_budget_no_clamp() {

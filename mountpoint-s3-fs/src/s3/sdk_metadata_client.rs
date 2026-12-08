@@ -2,6 +2,7 @@
 //! Rust.
 
 use std::future::Future;
+use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::str::FromStr;
 use std::sync::LazyLock;
@@ -22,6 +23,7 @@ use thiserror::Error;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc2822;
 use tokio::runtime::Handle;
+use tokio::sync::Semaphore;
 
 use crate::superblock::{
     ErrorMeta, HeadInfo, ListPage, ListedObject, MetadataClient, MetadataError, MetadataErrorKind, MetadataErrorSource,
@@ -51,6 +53,8 @@ pub struct SdkMetadataClient {
     request_payer: Option<RequestPayer>,
     /// The expected bucket owner of each request, if any.
     bucket_owner: Option<Arc<str>>,
+    /// The permits of the requests in flight, if their number is limited.
+    request_permits: Option<Arc<Semaphore>>,
 }
 
 impl SdkMetadataClient {
@@ -65,6 +69,7 @@ impl SdkMetadataClient {
             tokio_handle,
             request_payer: None,
             bucket_owner: None,
+            request_permits: None,
         }
     }
 
@@ -75,6 +80,15 @@ impl SdkMetadataClient {
         self
     }
 
+    /// Send at most `max_requests` requests at once. The others wait, in the order they arrive. A
+    /// request holds its permit until it completes, across the SDK's retries and the backoff before
+    /// each.
+    pub fn max_requests_in_flight(mut self, max_requests: NonZeroUsize) -> Self {
+        let permits = max_requests.get().min(Semaphore::MAX_PERMITS);
+        self.request_permits = Some(Arc::new(Semaphore::new(permits)));
+        self
+    }
+
     /// Set the expected bucket owner (`x-amz-expected-bucket-owner`) of every request.
     pub fn bucket_owner(mut self, bucket_owner: &str) -> Self {
         self.bucket_owner = Some(Arc::from(bucket_owner));
@@ -82,12 +96,19 @@ impl SdkMetadataClient {
     }
 
     /// Wait for `request`, entering the Tokio runtime while it is polled and when it is dropped, as
-    /// the SDK client's futures need. Dropping the returned future drops `request`, which cancels
-    /// the request.
+    /// the SDK client's futures need. With a limit on the requests in flight, `request` starts once
+    /// it has a permit. Dropping the returned future drops `request`, which cancels the request.
     async fn run<T>(&self, request: impl Future<Output = Result<T, MetadataError>> + Send) -> Result<T, MetadataError> {
+        let permits = self.request_permits.clone();
         InRuntime {
             tokio_handle: self.tokio_handle.clone(),
-            future: Some(Box::pin(request)),
+            future: Some(Box::pin(async move {
+                let _permit = match &permits {
+                    Some(permits) => Some(permits.acquire().await.expect("the semaphore is never closed")),
+                    None => None,
+                };
+                request.await
+            })),
         }
         .await
     }
@@ -550,6 +571,90 @@ mod tests {
 
     fn error_body(code: &str) -> String {
         format!("<Error><Code>{code}</Code><Message>{code} message</Message></Error>")
+    }
+
+    /// With a limit of 2, a request is sent only once another one ends. A dropped request gives its
+    /// permit back, whether it was sent or still waiting.
+    #[test]
+    fn test_max_requests_in_flight() {
+        let fixture = Fixture::new();
+        let (received, received_rx) = mpsc::sync_channel(10);
+        let (dropped, _dropped_rx) = mpsc::sync_channel(10);
+        let http_client = UnresponsiveHttpClient { received, dropped };
+        let sdk_client = fixture.sdk_client();
+        let sdk_client =
+            aws_sdk_s3::Client::from_conf(sdk_client.config().to_builder().http_client(http_client).build());
+        let client = SdkMetadataClient::new(sdk_client, fixture.runtime.handle().clone())
+            .max_requests_in_flight(NonZeroUsize::new(2).unwrap());
+        let assert_sent = || {
+            received_rx
+                .recv_timeout(Duration::from_secs(10))
+                .expect("a request should be sent");
+        };
+        let assert_none_sent = || assert_eq!(received_rx.try_recv(), Err(mpsc::TryRecvError::Empty));
+
+        let mut first = client.head_object(BUCKET, "key1");
+        let mut second = client.head_object(BUCKET, "key2");
+        let mut third = client.head_object(BUCKET, "key3");
+        for request in [&mut first, &mut second, &mut third] {
+            assert!(request.now_or_never().is_none());
+        }
+        assert_sent();
+        assert_sent();
+        assert_none_sent();
+
+        // A request in flight gives its permit back when it is dropped.
+        drop(first);
+        assert!((&mut third).now_or_never().is_none());
+        assert_sent();
+
+        // A waiting request gives back the permit it was handed when it is dropped.
+        let mut fourth = client.head_object(BUCKET, "key4");
+        assert!((&mut fourth).now_or_never().is_none());
+        assert_none_sent();
+        drop(second);
+        drop(fourth);
+        let mut fifth = client.head_object(BUCKET, "key5");
+        assert!((&mut fifth).now_or_never().is_none());
+        assert_sent();
+        assert_none_sent();
+    }
+
+    #[test]
+    fn test_max_requests_in_flight_across_retries() {
+        let fixture = Fixture::new();
+        fixture.respond(
+            Mock::given(method("HEAD"))
+                .and(path(format!("/{BUCKET}/key0")))
+                .respond_with(ResponseTemplate::new(503))
+                .up_to_n_times(1),
+        );
+        fixture.respond(
+            Mock::given(method("HEAD")).respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-length", "5")
+                    .insert_header("last-modified", "Fri, 21 Dec 2012 00:00:00 GMT")
+                    .insert_header("etag", "\"etag\""),
+            ),
+        );
+        let client = fixture.client().max_requests_in_flight(NonZeroUsize::new(1).unwrap());
+
+        let heads = block_on(futures::future::join(
+            client.head_object(BUCKET, "key0"),
+            client.head_object(BUCKET, "key1"),
+        ));
+        assert!(heads.0.is_ok() && heads.1.is_ok(), "{heads:?}");
+        // The second request waits while the first one backs off and is retried.
+        let requests = fixture.runtime.block_on(fixture.server.received_requests()).unwrap();
+        let paths: Vec<_> = requests.iter().map(|request| request.url.path()).collect();
+        assert_eq!(
+            paths,
+            [
+                format!("/{BUCKET}/key0"),
+                format!("/{BUCKET}/key0"),
+                format!("/{BUCKET}/key1")
+            ]
+        );
     }
 
     #[test]
