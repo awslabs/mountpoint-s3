@@ -14,6 +14,7 @@ use aws_sdk_s3::config::http::HttpResponse;
 use aws_sdk_s3::config::interceptors::BeforeTransmitInterceptorContextMut;
 use aws_sdk_s3::config::{ConfigBag, Intercept, RuntimeComponents};
 use aws_sdk_s3::error::{BoxError, ProvideErrorMetadata as _, SdkError};
+use aws_sdk_s3::operation::list_objects_v2::builders::ListObjectsV2FluentBuilder;
 use aws_sdk_s3::operation::{RequestId as _, RequestIdExt as _};
 use aws_sdk_s3::primitives::DateTime;
 use aws_sdk_s3::types::{Object, OptionalObjectAttributes, RequestPayer};
@@ -95,10 +96,64 @@ impl SdkMetadataClient {
         self
     }
 
+    /// Check that `bucket` can be listed at `prefix`, with a ListObjectsV2 request for no keys.
+    ///
+    /// A 301 response, or a 400 response whose code isn't `AccessDenied`, `InvalidToken`,
+    /// `ExpiredToken` or `SignatureDoesNotMatch`, that carries the bucket's region
+    /// (`x-amz-bucket-region`) means that the request went to a region other than the bucket's: the
+    /// error is [BucketCheckError::IncorrectRegion]. S3 also sends the bucket's region with other
+    /// errors, such as a 403 `AccessDenied` in the bucket's own region.
+    pub async fn check_bucket(&self, bucket: &str, prefix: &str) -> Result<(), BucketCheckError> {
+        let request = self.list_objects_request(bucket, None, "", 0, prefix);
+        self.run(async move {
+            request.send().await.map(|_| ()).map_err(|error| {
+                let region = error
+                    .raw_response()
+                    .filter(|response| match response.status().as_u16() {
+                        301 => true,
+                        400 => !matches!(
+                            error.code(),
+                            Some("AccessDenied" | "InvalidToken" | "ExpiredToken" | "SignatureDoesNotMatch")
+                        ),
+                        _ => false,
+                    })
+                    .and_then(|response| response.headers().get("x-amz-bucket-region"))
+                    .map(str::to_owned);
+                let error = request_error(LIST_OBJECTS, error, no_such_bucket_error);
+                match region {
+                    Some(region) => BucketCheckError::IncorrectRegion { region, source: error },
+                    None => BucketCheckError::Request(error),
+                }
+            })
+        })
+        .await
+    }
+
+    /// A ListObjectsV2 request with the client's request settings.
+    fn list_objects_request(
+        &self,
+        bucket: &str,
+        continuation_token: Option<String>,
+        delimiter: &str,
+        max_keys: usize,
+        prefix: &str,
+    ) -> ListObjectsV2FluentBuilder {
+        self.client
+            .list_objects_v2()
+            .bucket(bucket)
+            .set_continuation_token(continuation_token)
+            .delimiter(delimiter)
+            .max_keys(i32::try_from(max_keys).unwrap_or(i32::MAX))
+            .prefix(prefix)
+            .optional_object_attributes(OptionalObjectAttributes::RestoreStatus)
+            .set_request_payer(self.request_payer.clone())
+            .set_expected_bucket_owner(self.bucket_owner.as_deref().map(str::to_owned))
+    }
+
     /// Wait for `request`, entering the Tokio runtime while it is polled and when it is dropped, as
     /// the SDK client's futures need. With a limit on the requests in flight, `request` starts once
     /// it has a permit. Dropping the returned future drops `request`, which cancels the request.
-    async fn run<T>(&self, request: impl Future<Output = Result<T, MetadataError>> + Send) -> Result<T, MetadataError> {
+    async fn run<T>(&self, request: impl Future<Output = T> + Send) -> T {
         let permits = self.request_permits.clone();
         InRuntime {
             tokio_handle: self.tokio_handle.clone(),
@@ -112,6 +167,21 @@ impl SdkMetadataClient {
         }
         .await
     }
+}
+
+/// The failures of [SdkMetadataClient::check_bucket].
+#[derive(Debug, Error)]
+pub enum BucketCheckError {
+    /// S3 answered with the bucket's region: the request was sent to another region.
+    #[error("the bucket is in region {region}")]
+    IncorrectRegion {
+        region: String,
+        #[source]
+        source: MetadataError,
+    },
+    /// The request failed for another reason.
+    #[error(transparent)]
+    Request(MetadataError),
 }
 
 #[async_trait]
@@ -159,17 +229,7 @@ impl MetadataClient for SdkMetadataClient {
         max_keys: usize,
         prefix: &str,
     ) -> Result<ListPage, MetadataError> {
-        let request = self
-            .client
-            .list_objects_v2()
-            .bucket(bucket)
-            .set_continuation_token(continuation_token)
-            .delimiter(delimiter)
-            .max_keys(i32::try_from(max_keys).unwrap_or(i32::MAX))
-            .prefix(prefix)
-            .optional_object_attributes(OptionalObjectAttributes::RestoreStatus)
-            .set_request_payer(self.request_payer.clone())
-            .set_expected_bucket_owner(self.bucket_owner.as_deref().map(str::to_owned));
+        let request = self.list_objects_request(bucket, continuation_token, delimiter, max_keys, prefix);
         self.run(async move {
             let output = request
                 .send()

@@ -78,6 +78,13 @@ impl SdkClientConfig {
         }
     }
 
+    /// Set the configuration that the client resolves endpoints from, in place of the one given to
+    /// [SdkClientConfig::new].
+    pub fn endpoint_config(mut self, endpoint_config: EndpointConfig) -> Self {
+        self.endpoint_config = endpoint_config;
+        self
+    }
+
     /// Set the maximum number of attempts for each request. Without it, the SDK's standard retry
     /// strategy makes up to 3 attempts.
     pub fn max_attempts(mut self, max_attempts: NonZeroUsize) -> Self {

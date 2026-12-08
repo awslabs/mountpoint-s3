@@ -27,6 +27,7 @@
 * `ErrorMetadata` and the event log's `Event` have fields for the request id (`s3_request_id`) and extended request id (`s3_extended_request_id`) of the failed S3 request. Only the errors of `SdkMetadataClient` set them.
 
 * `ClientConfig::create_clients` fails if its `tokio::runtime::Handle` belongs to a current-thread runtime.
+* `ClientConfig::create_clients` checks the bucket at the given `S3Path` with the metadata client rather than the CRT client. Add `SdkMetadataClient::check_bucket`, which sends that check's ListObjectsV2 request. Add `BucketCheckError`, whose `IncorrectRegion` variant has the bucket's region from the response. Add `SdkClientConfig::endpoint_config`, which replaces the endpoint configuration given to `SdkClientConfig::new`.
 
 * `SdkClientConfig::tls_config` sets a CA bundle that replaces the default trust store of the client built by `build_sdk_client`. `ClientConfig::create_clients` gives the metadata client the CA bundle of `ClientConfig::tls_config`. `SdkClientError::CaBundle` and `SdkCredentialsError::CaBundle` report a CA bundle that can't be loaded, with a `CaBundleError`.
 
