@@ -34,6 +34,8 @@
 
 * `SdkMetadataClient::max_requests_in_flight` limits the number of requests that the client sends at once. The others wait in the order they arrive. A request holds its place until it completes, across its retries. `ClientConfig::create_clients` gives the metadata client a limit of one request per 0.4 Gbps of `ClientConfig::throughput_target`, rounded up, from 10 to 10,000.
 
+* Add `s3::sdk_client::seed_random_generator`, which starts a background thread that seeds the random number generator of aws-lc, the cryptography library of the clients built by `build_sdk_client`. Called early at startup, it saves the first TLS handshake of these clients the time that aws-lc takes to seed its generator.
+
 ## v0.12.0 (November 12, 2026)
 
 * Add experimental environment variable `UNSTABLE_MOUNTPOINT_DISABLE_RETRY_QUOTA` to turn off the S3 client's retry quota. ([#2032](https://github.com/awslabs/mountpoint-s3/pull/2032))

@@ -264,6 +264,24 @@ pub fn build_sdk_client(config: &SdkClientConfig) -> Result<aws_sdk_s3::Client, 
     Ok(aws_sdk_s3::Client::from_conf(builder.build()))
 }
 
+/// Starts seeding the random number generator of aws-lc, the cryptography library behind the TLS
+/// connections of the clients that [build_sdk_client] builds. The seeding runs on a background
+/// thread: this function returns at once.
+///
+/// aws-lc seeds this generator from CPU jitter entropy the first time the process asks it for random
+/// bytes, which takes tens of milliseconds. Without this call, the first TLS handshake of these
+/// clients waits for it. Call it early in the process that sends the requests, so that the seeding
+/// runs alongside the rest of its startup.
+pub fn seed_random_generator() {
+    // The results of spawning the thread and of `fill` are ignored. The seeding only saves time:
+    // without it, the first TLS handshake seeds the generator.
+    let _ = std::thread::Builder::new().spawn(|| {
+        let _ = rustls::crypto::aws_lc_rs::default_provider()
+            .secure_random
+            .fill(&mut [0u8; 1]);
+    });
+}
+
 /// The HTTP client for the CA bundle and the network interfaces of `config`. It is `None` if
 /// `config` sets neither, for the SDK's default HTTPS client.
 fn http_client(config: &SdkClientConfig) -> Result<Option<SharedHttpClient>, SdkClientError> {
