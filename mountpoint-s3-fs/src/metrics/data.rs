@@ -197,7 +197,7 @@ impl AtomicGauge {
     fn update(&self, f: impl Fn(f64) -> f64) {
         let mut new_value = 0.0;
         self.bits
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |old_bits| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |old_bits| {
                 let old_val = f64::from_bits(old_bits);
                 new_value = f(old_val);
                 Some(new_value.to_bits())

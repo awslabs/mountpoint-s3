@@ -104,7 +104,7 @@ impl WriteHandleLimiter {
     /// [`WriteHandleSlot`] whose `Drop` releases the slot. On failure, returns the data needed to
     /// construct a customer-facing `ENOMEM` error at the FUSE boundary.
     pub fn try_acquire(&self) -> Result<WriteHandleSlot, WriteHandleLimitError> {
-        let outcome = self.active.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |current| {
+        let outcome = self.active.try_update(Ordering::SeqCst, Ordering::SeqCst, |current| {
             if current >= self.max_concurrent_writes {
                 None
             } else {
