@@ -1,3 +1,35 @@
+//! The file system of Mountpoint for Amazon S3, which serves an S3 bucket over FUSE.
+//!
+//! ```text
+//!                    S3FuseFilesystem
+//!                           |
+//!                     S3Filesystem
+//!             +-------------+--------------+
+//!             | Metablock                  | DataClient
+//!             v                            v
+//!        Superblock               PrefetchUploadClient
+//!   inode and metadata caches       |               |
+//!             |                 Prefetcher        Uploader
+//!       MetadataClient         + data caches   uploads, appends
+//!             |                     |               |
+//!             +-----------> ObjectClient <----------+
+//!                           (S3CrtClient)
+//! ```
+//!
+//! [S3FuseFilesystem](fuse::S3FuseFilesystem) passes the FUSE requests to an [S3Filesystem], which
+//! keeps the state of open files and their handles. The file system asks a
+//! [Metablock](metablock::Metablock) for inodes, lookups and directory listings. It asks a
+//! [DataClient](data_client::DataClient) for object data.
+//!
+//! The [Superblock] implements the metablock with caches over a [MetadataClient], which every
+//! [ObjectClient](mountpoint_s3_client::ObjectClient) implements. `ManifestMetablock`, behind the
+//! `manifest` feature, serves the metadata of a manifest instead.
+//! [PrefetchUploadClient](data_client::PrefetchUploadClient) implements the data client with the
+//! [Uploader](upload::Uploader) and the [Prefetcher](prefetch::Prefetcher), which reads through the
+//! data caches when they are configured.
+//!
+//! In tests, `InMemoryMetadata` and `InMemoryData` serve both interfaces from one `MockBucket`.
+
 #![deny(clippy::undocumented_unsafe_blocks)]
 
 mod async_util;
