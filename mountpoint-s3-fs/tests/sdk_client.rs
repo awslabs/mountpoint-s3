@@ -202,6 +202,8 @@ async fn test_bucket_name() {
 #[test_case("S3_ACCESS_POINT_ARN", "sdk_client_access_point_arn")]
 #[test_case("S3_ACCESS_POINT_ALIAS", "sdk_client_access_point_alias")]
 #[test_case("S3_MRAP_ARN", "sdk_client_multi_region_access_point_arn")]
+#[test_case("S3_OLAP_ARN", "sdk_client_object_lambda_access_point_arn")]
+#[test_case("S3_OLAP_ALIAS", "sdk_client_object_lambda_access_point_alias")]
 #[tokio::test]
 async fn test_access_point(bucket_var: &str, test_name: &str) {
     let bucket = std::env::var(bucket_var).unwrap_or_else(|_| panic!("Set {bucket_var} to run integration tests"));
