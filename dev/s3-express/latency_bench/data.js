@@ -1,72 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796779344523,
+  "lastUpdate": 1796823591772,
   "repoUrl": "https://github.com/awslabs/mountpoint-s3",
   "entries": {
     "Latency Benchmark (S3 Express One Zone)": [
-      {
-        "commit": {
-          "author": {
-            "email": "jetong@amazon.co.uk",
-            "name": "Jensen Tong",
-            "username": "jet-tong"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": false,
-          "id": "c18f30d82f76457f3e8ff882a4d29451654aeb24",
-          "message": "Update changelogs to prepare v1.25.0 release (#2035)\n\n### Description\n\n- Add v1.25.0 / v0.x.0 changelog headers\n- Add missing mountpoint-s3 entries: #1954 (directory lookup after empty\nlist pages, which I think affects customer behaviour in mount-s3 usage)\nand the CRT update #1967, #2010, #2020 (with some important mount-s3\nfacing changes)\n- Add missing #2032 PR links\n- Credit external contributors on #1957, #1985, #1954 and #2023 (just\nbecause previous releases did that)\n\n### Does this change impact existing behavior?\n\nNo\n\n### Does this change need a changelog entry? Does it require a version\nchange?\n\nThis PR changes changelog entries and does not need a change log entry.\n\n---\n\nBy submitting this pull request, I confirm that my contribution is made\nunder the terms of the Apache 2.0 license and I agree to the terms of\nthe [Developer Certificate of Origin\n(DCO)](https://developercertificate.org/).\n\n---------\n\nSigned-off-by: Jensen Tong <jetong@amazon.com>\nCo-authored-by: Jensen Tong <jetong@amazon.com>",
-          "timestamp": "2026-11-12T14:22:53Z",
-          "tree_id": "0bee418b6bee203ddd057bb02d6e9cfb74293019",
-          "url": "https://github.com/awslabs/mountpoint-s3/commit/c18f30d82f76457f3e8ff882a4d29451654aeb24"
-        },
-        "date": 1794495381052,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "One Byte File Creation - Average Total Latency",
-            "value": 34.88431732,
-            "unit": "milliseconds"
-          },
-          {
-            "name": "readdir_100",
-            "value": 0.024,
-            "unit": "seconds"
-          },
-          {
-            "name": "readdir_1000",
-            "value": 0.141,
-            "unit": "seconds"
-          },
-          {
-            "name": "readdir_10000",
-            "value": 0.585,
-            "unit": "seconds"
-          },
-          {
-            "name": "readdir_100000",
-            "value": 4.455,
-            "unit": "seconds"
-          },
-          {
-            "name": "time_to_write_one_byte_file",
-            "value": 18.4860736,
-            "unit": "milliseconds"
-          },
-          {
-            "name": "time_to_first_byte_read",
-            "value": 1.327208,
-            "unit": "milliseconds"
-          },
-          {
-            "name": "time_to_first_byte_read_small_file",
-            "value": 6.7155592,
-            "unit": "milliseconds"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -1919,6 +1855,70 @@ window.BENCHMARK_DATA = {
           {
             "name": "time_to_first_byte_read_small_file",
             "value": 6.1917645,
+            "unit": "milliseconds"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "alexpax@amazon.co.uk",
+            "name": "Alessandro Passaro",
+            "username": "passaro"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fbf7bb3c41b471177fbd31ded9e6a968f6ef19f5",
+          "message": "Abandon a cancelled reservation served concurrently with its cancellation (#2092)\n\nA queued buffer reservation could resolve to a buffer even though it was\ncancelled while queued. The allocation queue checks for cancellation\nbefore it allocates. A cancellation that landed between the check and\nthe allocation went unnoticed. The reservation was then served.\n\n- `get_buffer_async` checks the cancellation token after the wait,\nwhatever the queue returned. It drops a buffer delivered for a cancelled\nreservation and resolves to `Err(Cancellation)`.\n\nThis fixes the intermittent failure of\n`test_cancelled_reservation_abandoned_without_allocating`. A pass of the\npending-allocation thread, which the maintenance thread triggers every\nmillisecond under memory pressure, could serve the cancelled request\nwith the buffer that the test freed for the request queued behind it.\n\n### Does this change impact existing behavior?\n\nNo breaking change. A cancelled reservation that the pool served\nconcurrently with its cancellation now resolves to `Err(Cancellation)`\ninstead of a buffer. The CRT had already cancelled its request and\ndiscarded that buffer anyway.\n\n### Does this change need a changelog entry? Does it require a version\nchange?\n\nNo. The change is internal to the memory pool and has no user-visible\neffect.\n\n---\n\nBy submitting this pull request, I confirm that my contribution is made\nunder the terms of the Apache 2.0 license and I agree to the terms of\nthe [Developer Certificate of Origin\n(DCO)](https://developercertificate.org/).\n\nSigned-off-by: Alessandro Passaro <alexpax@amazon.com>\nCo-authored-by: Alessandro Passaro <alexpax@amazon.com>",
+          "timestamp": "2026-12-09T13:01:46Z",
+          "tree_id": "57c7f13bfe383f0d3963319dc47862d53a81d592",
+          "url": "https://github.com/awslabs/mountpoint-s3/commit/fbf7bb3c41b471177fbd31ded9e6a968f6ef19f5"
+        },
+        "date": 1796823589838,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "One Byte File Creation - Average Total Latency",
+            "value": 34.179438479999995,
+            "unit": "milliseconds"
+          },
+          {
+            "name": "readdir_100",
+            "value": 0.025,
+            "unit": "seconds"
+          },
+          {
+            "name": "readdir_1000",
+            "value": 0.145,
+            "unit": "seconds"
+          },
+          {
+            "name": "readdir_10000",
+            "value": 0.55,
+            "unit": "seconds"
+          },
+          {
+            "name": "readdir_100000",
+            "value": 4.627,
+            "unit": "seconds"
+          },
+          {
+            "name": "time_to_write_one_byte_file",
+            "value": 8.769634199999999,
+            "unit": "milliseconds"
+          },
+          {
+            "name": "time_to_first_byte_read",
+            "value": 1.3275576,
+            "unit": "milliseconds"
+          },
+          {
+            "name": "time_to_first_byte_read_small_file",
+            "value": 6.7473174,
             "unit": "milliseconds"
           }
         ]
