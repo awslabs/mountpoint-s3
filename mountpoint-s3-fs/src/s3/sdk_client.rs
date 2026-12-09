@@ -31,9 +31,11 @@ use mountpoint_s3_client::config::{
 use mountpoint_s3_client::user_agent::UserAgent;
 use thiserror::Error;
 
+use self::request_logging::LoggingInterceptor;
 use self::request_metrics::MetricsInterceptor;
 use super::credentials::SharedCredentials;
 
+mod request_logging;
 mod request_metrics;
 
 /// How the SDK client authenticates its requests.
@@ -205,7 +207,16 @@ pub enum CaBundleError {
 /// * an interceptor that records Mountpoint's S3 request metrics (`s3.request_count`,
 ///   `s3.request_errors`, `s3.request_canceled`, `s3.request_first_byte_latency` and
 ///   `s3.request_total_latency`) for each attempt of its requests, except the `CreateSession`
-///   requests for S3 Express One Zone sessions, which record none.
+///   requests for S3 Express One Zone sessions, which record none;
+/// * an interceptor that logs each request under the target
+///   [REQUEST_LOG_TARGET](super::REQUEST_LOG_TARGET): a failed request at WARN (HTTP 404 at
+///   DEBUG), with its HTTP status, request ids and error; at DEBUG, also when each request starts,
+///   finishes or is canceled and when one of its attempts fails and is retried. Successful requests
+///   log nothing above DEBUG. Each line has a request number and the operation's name, such as
+///   `HeadObject`. The lines of HeadObject, ListObjectsV2, DeleteObject and RenameObject requests
+///   also have the bucket and the key or the listing's parameters. A failed one of these requests
+///   also logs its S3 error code. The `CreateSession` requests for S3 Express One Zone sessions
+///   aren't logged.
 ///
 /// The client's futures need a Tokio runtime to run on. Building the client doesn't need one.
 /// Building it reads the CA bundle, if any, with blocking I/O.
@@ -234,6 +245,7 @@ pub fn build_sdk_client(config: &SdkClientConfig) -> Result<aws_sdk_s3::Client, 
         .request_checksum_calculation(RequestChecksumCalculation::WhenRequired)
         .response_checksum_validation(ResponseChecksumValidation::WhenRequired)
         .interceptor(MetricsInterceptor)
+        .interceptor(LoggingInterceptor)
         .interceptor(UserAgentHeader(config.user_agent.clone().build()))
         // Fails an attempt whose response body stays below 1 byte per second for the grace period.
         .stalled_stream_protection(
