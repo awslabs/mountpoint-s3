@@ -30,7 +30,7 @@ aws-smithy-runtime-api = { version = "1.19.0", features = ["client"] }
 aws-types = "1.6.0"
 # The shared config file set for the region of the credential providers' STS requests.
 aws-runtime = "1.10.0"
-rustls = { version = "0.23.40", default-features = false, features = ["std"] }
+rustls = { version = "0.23.40", default-features = false, features = ["std", "aws_lc_rs"] }
 base64ct = "1.8.3"
 wincode = { version = "0.6.1", features = ["derive"] }
 bitflags = "2.13.0"
