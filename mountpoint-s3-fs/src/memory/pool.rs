@@ -306,9 +306,9 @@ impl PagedPoolInner {
     /// - no cursor (upload) → high priority (write syscall is blocked)
     ///
     /// `token` is an optional cancellation token. When the reservation is cancelled while
-    /// queued, the queue prunes it and this method resolves to `Err(Cancellation)` — so no
-    /// buffer is allocated for a request that no longer wants it. Callers that pass `None`
-    /// (disk cache, incremental upload) always receive `Ok`.
+    /// queued, this method resolves to `Err(Cancellation)`. The queue prunes the request without
+    /// allocating a buffer for it, unless the cancellation races with the allocation. Callers
+    /// that pass `None` (disk cache, incremental upload) always receive `Ok`.
     async fn get_buffer_async(
         &self,
         size: usize,
@@ -339,10 +339,11 @@ impl PagedPoolInner {
         self.limiter.trigger_pruning();
 
         match rx.await {
-            Ok(buffer) => Ok(buffer),
             // Reservation cancelled while queued: abandon it so the CRT bridge leaves its
-            // already-errored ticket future untouched, avoiding a wasted allocation.
-            Err(_) if token.is_some_and(|token| token.is_cancelled()) => Err(Cancellation),
+            // already-errored ticket future untouched. This takes precedence over a buffer the
+            // queue allocated concurrently with the cancellation, which is dropped.
+            _ if token.is_some_and(|token| token.is_cancelled()) => Err(Cancellation),
+            Ok(buffer) => Ok(buffer),
             // Unreachable: `rx` only errors if its `Sender` is dropped, but a parked caller keeps
             // the pool (and its queue) alive, and the cancelled case is handled above. Force-allocate
             // defensively so callers without a token never observe `Err`.
@@ -1163,8 +1164,8 @@ mod tests {
             // Give B a moment to enqueue behind A.
             std::thread::sleep(std::time::Duration::from_millis(20));
 
-            // Cancel A, then free exactly one buffer. A is pruned without allocating (resolves
-            // to `Err(Cancellation)`); the single freed buffer is delivered to the live waiter B.
+            // Cancel A, then free exactly one buffer. A resolves to `Err(Cancellation)` and the
+            // single freed buffer is delivered to the live waiter B.
             cancelled.store(true, Ordering::SeqCst);
             blockers.pop();
 
