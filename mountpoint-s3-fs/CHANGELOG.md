@@ -34,6 +34,9 @@
 
 * `SdkMetadataClient::max_requests_in_flight` limits the number of requests that the client sends at once. The others wait in the order they arrive. A request holds its place until it completes, across its retries. `ClientConfig::create_clients` gives the metadata client a limit of one request per 0.4 Gbps of `ClientConfig::throughput_target`, rounded up, from 10 to 10,000.
 
+* The client built by `build_sdk_client` records Mountpoint's S3 request metrics (`s3.request_count`, `s3.request_errors`, `s3.request_canceled`, `s3.request_first_byte_latency` and `s3.request_total_latency`) for each attempt of its requests, except its S3 Express One Zone `CreateSession` requests. They are labelled with the operation name, such as `HeadObject`. Errors are also labelled with the response's HTTP status, which is `-1` for an attempt without a response.
+* `SdkClientConfig::user_agent` sets the `User-Agent` header of the requests that the client built by `build_sdk_client` sends, except its S3 Express One Zone `CreateSession` requests. Without it, the client sends the user agent of `UserAgent::new(None)`, as the CRT client does. `ClientConfig::create_clients` gives both clients the user agent in `ClientConfig::user_agent`.
+
 ## v0.12.0 (November 12, 2026)
 
 * Add experimental environment variable `UNSTABLE_MOUNTPOINT_DISABLE_RETRY_QUOTA` to turn off the S3 client's retry quota. ([#2032](https://github.com/awslabs/mountpoint-s3/pull/2032))

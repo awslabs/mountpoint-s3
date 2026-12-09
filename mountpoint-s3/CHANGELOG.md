@@ -25,6 +25,10 @@
 
 * Mountpoint sends the file system's metadata requests (HeadObject, ListObjectsV2, DeleteObject and RenameObject) with the AWS SDK for Rust, signed with the same credentials as its other requests.
 * Mountpoint sends at most as many metadata requests at once as it sends other S3 requests: one for each 0.4 Gbps of the target throughput (`--maximum-throughput-gbps`), and at least 10. Metadata requests have a limit of their own: they don't wait for reads and writes.
+* Changes in the `s3.request_*` metrics of the file system's metadata requests:
+  * RenameObject requests are labelled `RenameObject`. They used to be labelled `PutObject`.
+  * The first-byte latency (`s3.request_first_byte_latency`) runs from handing the request to the HTTP client to receiving the response headers. It now includes connecting when no idle connection is available.
+  * The total latency (`s3.request_total_latency`) includes parsing the response, such as the listing of a ListObjectsV2 request.
 * Mountpoint is now built and packaged on AL2023, but still uses glibc 2.17. The mount-s3.rpm includes a SHA256 digest which is required for certain FIPS enabled operating systems. ([#2045](https://github.com/awslabs/mountpoint-s3/pull/2045))
 * Fix the file state after a failed upload. With `--incremental-upload`, a failed `fsync`, or a failed `close` from another process, left the file unusable: later opens, reads, appends and deletes failed. When an upload deferred by a `close` from another process failed, the next `open` failed too, while the writer's `close` reported success. The `open` now sees the file as it was last uploaded. The writer's `close` reports the error. A failed upload of a file in a new directory no longer makes the directory disappear. ([#2071](https://github.com/awslabs/mountpoint-s3/pull/2071))
 * Renaming or deleting a file whose upload was deferred by a `close` from another process, or renaming another file onto it, now completes the upload first instead of failing. ([#2071](https://github.com/awslabs/mountpoint-s3/pull/2071))

@@ -273,7 +273,7 @@ impl ClientConfig {
             .write_part_size(self.part_config.write_size_bytes)
             .read_backpressure(true)
             .initial_read_window(self.part_config.read_size_bytes)
-            .user_agent(self.user_agent)
+            .user_agent(self.user_agent.clone())
             .memory_pool(memory_pool);
         if let Some(interfaces) = &self.bind {
             client_config = client_config.network_interface_names(interfaces.clone());
@@ -332,7 +332,8 @@ impl ClientConfig {
         // moved to the bucket's region.
         let mut sdk_client_config = SdkClientConfig::new(client.endpoint_config(), sdk_auth)
             .max_attempts(max_attempts)
-            .retry_quota(retry_quota);
+            .retry_quota(retry_quota)
+            .user_agent(self.user_agent);
         if let Some(tls_config) = &self.tls_config {
             sdk_client_config = sdk_client_config.tls_config(tls_config);
         }
@@ -456,6 +457,7 @@ fn requests_in_flight_for_throughput(throughput_target_gbps: f64) -> NonZeroUsiz
 
 #[cfg(test)]
 mod tests {
+    use mountpoint_s3_client::types::HeadObjectParams;
     use rusty_fork::rusty_fork_test;
     use test_case::test_case;
 
@@ -717,6 +719,59 @@ mod tests {
             }
             assert_eq!(requests[1].method, wiremock::http::Method::HEAD);
         }
+    }
+
+    /// Both clients send the configured user agent. The metadata client sends it as its only
+    /// `User-Agent` header, next to the SDK's `x-amz-user-agent`. The CRT client follows it with
+    /// the CRT's own entries.
+    #[test]
+    fn clients_send_the_user_agent() {
+        let tokio_runtime = new_runtime();
+        let server = tokio_runtime.block_on(async {
+            let server = wiremock::MockServer::start().await;
+            wiremock::Mock::given(wiremock::matchers::any())
+                .respond_with(wiremock::ResponseTemplate::new(200))
+                .mount(&server)
+                .await;
+            server
+        });
+        let mut user_agent = UserAgent::new(Some("custom-prefix mountpoint-s3/1.0.0".to_owned()));
+        user_agent.value("mp-readonly").key_value("mp-cache-ttl", "60");
+        let mut config = test_client_config(AuthConfig::NoSigning);
+        config.endpoint_url = Some(server.uri());
+        config.addressing_style = AddressingStyle::Path;
+        config.user_agent = user_agent.clone();
+        let clients = tokio_runtime
+            .block_on(config.create_clients(test_pool(), None, tokio_runtime.handle().clone()))
+            .unwrap();
+        // The server's responses aren't valid HeadObject responses: only the requests matter.
+        let bucket = test_s3_path().bucket;
+        let params = HeadObjectParams::new();
+        let _ = tokio_runtime.block_on(ObjectClient::head_object(
+            &clients.client,
+            bucket.as_str(),
+            "key",
+            &params,
+        ));
+        let _ = tokio_runtime.block_on(clients.metadata_client.head_object(bucket.as_str(), "key"));
+
+        let requests = tokio_runtime.block_on(server.received_requests()).unwrap();
+        assert_eq!(requests.len(), 2, "{requests:?}");
+        let header_values = |request: &wiremock::Request, name: &str| -> Vec<String> {
+            let values = request.headers.get_all(name).iter();
+            values.map(|value| value.to_str().unwrap().to_owned()).collect()
+        };
+        let expected = user_agent.build();
+        let crt_user_agent = header_values(&requests[0], "user-agent");
+        let [crt_user_agent] = crt_user_agent.as_slice() else {
+            panic!("expected one User-Agent header: {crt_user_agent:?}");
+        };
+        let (mountpoint_entries, crt_entries) = crt_user_agent
+            .split_once(" CRTS3NativeClient/")
+            .unwrap_or_else(|| panic!("unexpected User-Agent header: {crt_user_agent}"));
+        assert_eq!(mountpoint_entries, expected, "CRT entries: {crt_entries}");
+        assert_eq!(header_values(&requests[1], "user-agent"), [expected]);
+        assert_eq!(header_values(&requests[1], "x-amz-user-agent").len(), 1);
     }
 
     const PROCESS_ACCESS_KEY_ID: &str = "AKIACREDPROCESS";
