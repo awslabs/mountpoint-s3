@@ -15,6 +15,7 @@ use mountpoint_s3_fs::logging::{LoggingConfig, prepare_log_file_name};
 use mountpoint_s3_fs::memory::{MINIMUM_MEM_LIMIT, effective_total_memory};
 use mountpoint_s3_fs::s3::config::{ClientConfig, MemoryLimitSetting, PartConfig, TargetThroughputSetting};
 use mountpoint_s3_fs::s3::{Bucket, Prefix, S3Path, S3PathError, S3Personality};
+use mountpoint_s3_fs::upload::UploaderConfig;
 use mountpoint_s3_fs::{S3FilesystemConfig, autoconfigure, metrics};
 
 use crate::build_info;
@@ -544,7 +545,7 @@ impl CliArgs {
         }
     }
 
-    pub fn filesystem_config(&self, sse: ServerSideEncryption, s3_personality: S3Personality) -> S3FilesystemConfig {
+    pub fn filesystem_config(&self, s3_personality: S3Personality) -> S3FilesystemConfig {
         let mut filesystem_config = S3FilesystemConfig::default();
         if let Some(uid) = self.uid {
             filesystem_config.uid = uid;
@@ -558,21 +559,29 @@ impl CliArgs {
         if let Some(file_mode) = self.file_mode {
             filesystem_config.file_mode = file_mode;
         }
-        filesystem_config.storage_class = self.storage_class.clone();
         filesystem_config.read_only = self.read_only;
         filesystem_config.allow_delete = self.allow_delete;
         filesystem_config.allow_overwrite = self.allow_overwrite;
         filesystem_config.incremental_upload = self.incremental_upload;
         filesystem_config.s3_personality = s3_personality;
-        filesystem_config.server_side_encryption = sse;
         filesystem_config.cache_config = self.cache_config();
-        filesystem_config.upload_checksum_algorithm = self.upload_checksum_algorithm(s3_personality);
-        filesystem_config.content_type_detection = if self.infer_content_type {
+        filesystem_config
+    }
+
+    pub fn uploader_config(&self, sse: ServerSideEncryption, s3_personality: S3Personality) -> UploaderConfig {
+        UploaderConfig::default()
+            .storage_class(self.storage_class.clone())
+            .server_side_encryption(sse)
+            .default_checksum_algorithm(self.upload_checksum_algorithm(s3_personality))
+            .content_type_detection(self.content_type_detection())
+    }
+
+    fn content_type_detection(&self) -> ContentTypeDetection {
+        if self.infer_content_type {
             ContentTypeDetection::Auto
         } else {
             ContentTypeDetection::Disabled
-        };
-        filesystem_config
+        }
     }
 
     pub fn cache_block_size_in_bytes(&self) -> u64 {
@@ -972,8 +981,7 @@ mod tests {
             .expect("new content type flag should parse");
 
         assert!(cli_args.infer_content_type);
-        let filesystem_config = cli_args.filesystem_config(ServerSideEncryption::default(), S3Personality::Standard);
-        assert_eq!(filesystem_config.content_type_detection, ContentTypeDetection::Auto);
+        assert_eq!(cli_args.content_type_detection(), ContentTypeDetection::Auto);
     }
 
     #[test]
@@ -1009,8 +1017,7 @@ mod tests {
         let cli_args =
             CliArgs::try_parse_from(["mount-s3", "bucket", "test/location", "--upload-checksums", flag_value])
                 .expect("--upload-checksums should parse");
-        let filesystem_config = cli_args.filesystem_config(ServerSideEncryption::default(), personality);
-        assert_eq!(filesystem_config.upload_checksum_algorithm, expected);
+        assert_eq!(cli_args.upload_checksum_algorithm(personality), expected);
     }
 
     #[test_case(S3Personality::Standard, Some(UploadChecksumAlgorithm::Crc32c); "standard defaults to crc32c")]
@@ -1019,8 +1026,7 @@ mod tests {
     fn upload_checksums_default(personality: S3Personality, expected: Option<UploadChecksumAlgorithm>) {
         let cli_args = CliArgs::try_parse_from(["mount-s3", "bucket", "test/location"])
             .expect("CliArgs without --upload-checksums should parse");
-        let filesystem_config = cli_args.filesystem_config(ServerSideEncryption::default(), personality);
-        assert_eq!(filesystem_config.upload_checksum_algorithm, expected);
+        assert_eq!(cli_args.upload_checksum_algorithm(personality), expected);
     }
 
     #[test]

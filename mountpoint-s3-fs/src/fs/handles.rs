@@ -1,41 +1,32 @@
 use std::str::FromStr as _;
 
-use mountpoint_s3_client::ObjectClient;
-use mountpoint_s3_client::types::{ChecksumAlgorithm, ETag};
-use tracing::{debug, error};
+use mountpoint_s3_client::types::ETag;
+use tracing::{Level, debug, error};
 
+use crate::data_client::{DataClient, ObjectWriter as _, WriteError, WriteErrorKind, WriteMode};
 use crate::fs::InodeError;
 use crate::memory::WriteHandleSlot;
 use crate::metablock::{Lookup, Metablock, NewHandle, PendingUploadHook, ReadWriteMode, S3Location};
 use crate::object::ObjectId;
-use crate::prefetch::PrefetchGetObject;
 use crate::sync::{Arc, AsyncMutex};
-use crate::upload::{AppendUploadRequest, UploadError, UploadRequest};
 
 use super::{Errno, Error, INodeNo, OpenFlags, S3Filesystem, ToErrno};
 
-#[derive(Debug)]
-pub struct FileHandle<Client>
-where
-    Client: ObjectClient + Clone + Send + Sync + 'static,
-{
+pub struct FileHandle<Data: DataClient> {
     pub ino: INodeNo,
     pub location: S3Location,
-    pub state: AsyncMutex<FileHandleState<Client>>,
+    pub state: AsyncMutex<FileHandleState<Data>>,
     /// Process that created the handle
     pub open_pid: u32,
 }
 
-impl<Client> FileHandle<Client>
-where
-    Client: ObjectClient + Clone + Send + Sync + 'static,
-{
+impl<Data: DataClient> FileHandle<Data> {
     /// The file handle for `new_handle`, which the metablock opened for process `pid`.
     pub async fn new(
         new_handle: NewHandle,
         flags: OpenFlags,
         pid: u32,
-        fs: &S3Filesystem<Client>,
+        fs: &S3Filesystem<Data>,
     ) -> Result<Self, Error> {
         let NewHandle {
             lookup,
@@ -56,20 +47,16 @@ where
     }
 }
 
-#[derive(Debug)]
-pub enum FileHandleState<Client>
-where
-    Client: ObjectClient + Clone + Send + Sync + 'static,
-{
+pub enum FileHandleState<Data: DataClient> {
     /// The file handle has been assigned as a read handle
     Read {
-        request: PrefetchGetObject<Client>,
+        request: Data::Reader,
         /// Set to true when `flush` called on the handle, and unset on a `read`
         flushed: bool,
     },
     /// The file handle has been assigned as a write handle
     Write {
-        state: UploadState<Client>,
+        state: UploadState<Data>,
         /// Set to true when `flush` called on the handle, and unset on a `write`
         flushed: bool,
         /// Slot reserved on the [`crate::memory::WriteHandleLimiter`] for this
@@ -79,17 +66,14 @@ where
     },
 }
 
-impl<Client> FileHandleState<Client>
-where
-    Client: ObjectClient + Clone + Send + Sync,
-{
+impl<Data: DataClient> FileHandleState<Data> {
     pub async fn new(
         mode: ReadWriteMode,
         lookup: &Lookup,
         write_slot: Option<WriteHandleSlot>,
         flags: OpenFlags,
-        fs: &S3Filesystem<Client>,
-    ) -> Result<FileHandleState<Client>, Error> {
+        fs: &S3Filesystem<Data>,
+    ) -> Result<FileHandleState<Data>, Error> {
         let ino = lookup.ino();
         let stat = lookup.stat();
         let location = lookup.s3_location()?;
@@ -104,7 +88,7 @@ where
                     Some(etag) => ETag::from_str(etag).expect("E-Tag should be set"),
                 };
                 let object_id = ObjectId::new(full_key.into(), etag);
-                let request = fs.prefetcher.prefetch(bucket.to_string(), object_id, object_size);
+                let request = fs.data_client.open_reader(bucket, object_id, object_size);
                 let handle = FileHandleState::Read {
                     request,
                     flushed: false,
@@ -114,33 +98,29 @@ where
             }
             ReadWriteMode::Write => {
                 let is_truncate = flags.contains(OpenFlags::O_TRUNC);
-                let write_mode = fs.config.write_mode();
-
-                let upload_state = if write_mode.incremental_upload {
-                    let initial_etag = if is_truncate {
-                        None
-                    } else {
-                        stat.etag.as_ref().map(|e| e.into())
+                let open_writer = |mode| {
+                    fs.data_client.open_writer(bucket, &full_key, mode).map_err(|e| {
+                        let metadata = Box::new(e.metadata().clone());
+                        err!(Errno::EIO, source:e, Level::WARN, metadata:metadata, "put failed to start")
+                    })
+                };
+                let upload_state = if fs.config.write_mode().incremental_upload {
+                    let existing = match (&stat.etag, stat.size) {
+                        _ if is_truncate => None,
+                        (Some(etag), size) => Some((size as u64, etag.into())),
+                        (None, 0) => None,
+                        // A file with data but no ETag holds data that another handle wrote and has
+                        // not uploaded yet. An append can't continue it.
+                        (None, _) => return Err(err!(Errno::EIO, "no E-Tag for inode {}", ino)),
                     };
-                    let current_offset = if is_truncate { 0 } else { stat.size as u64 };
-                    let request = fs.uploader.start_incremental_upload(
-                        bucket.to_string(),
-                        full_key.into(),
-                        current_offset,
-                        initial_etag.clone(),
-                        None,
-                    );
                     UploadState::AppendInProgress {
-                        request,
-                        initial_etag,
+                        request: open_writer(WriteMode::Incremental(existing))?,
                         written_bytes: 0,
                     }
                 } else {
-                    let request = fs
-                        .uploader
-                        .start_atomic_upload(bucket.to_string(), full_key.into())
-                        .map_err(|e| err!(Errno::EIO, source:e, "put failed to start"))?;
-                    UploadState::MPUInProgress { request }
+                    UploadState::MPUInProgress {
+                        request: open_writer(WriteMode::Atomic)?,
+                    }
                 };
                 let handle = FileHandleState::Write {
                     state: upload_state,
@@ -154,29 +134,51 @@ where
     }
 }
 
-#[derive(Debug)]
-pub enum UploadState<Client: ObjectClient + Send + Sync> {
+/// The upload of a write handle.
+///
+/// An incremental upload appends to the object. It can upload its data and keep writing, which
+/// `fsync` and some flushes do. An atomic upload reaches S3 only when it completes. `fsync`
+/// completes it. A flush from another process or with nothing written leaves it open.
+///
+/// ```text
+///   open, incremental upload                       open, atomic upload
+///             |                                              |
+///             v                                              v
+///   +------------------+  write; fsync; flush from  +---------------+  write; flush from another
+///   | AppendInProgress |  another process or with   | MPUInProgress |  process or with nothing
+///   +------------------+  nothing written: commit   +---------------+  written: nothing uploaded
+///      |     ^    |       in place                     |     ^    |
+///      |     +----+                                    |     +----+
+///      |                                               |
+///      | flush by the opener after writing;            | fsync; flush by the opener after
+///      | pending upload                                | writing; pending upload
+///      v                                               v
+///   +-----------------------------------------------------------------------------------+
+///   |                                      Completed                                    |
+///   +-----------------------------------------------------------------------------------+
+/// ```
+///
+/// The pending upload completes the upload of a flushed handle when the handle is released or another
+/// handle opens, renames or deletes the file. A failure in any state moves to `Failed` with its errno,
+/// which later calls on the handle return. After `Completed`, writes fail with `EIO`.
+pub enum UploadState<Data: DataClient> {
     AppendInProgress {
-        request: AppendUploadRequest<Client>,
-        initial_etag: Option<ETag>,
+        request: Data::Writer,
         written_bytes: usize,
     },
     MPUInProgress {
-        request: UploadRequest<Client>,
+        request: Data::Writer,
     },
     Completed,
     // Remember the failure reason to respond to retries
     Failed(Errno),
 }
 
-impl<Client> UploadState<Client>
-where
-    Client: ObjectClient + Send + Sync + Clone + 'static,
-{
+impl<Data: DataClient> UploadState<Data> {
     pub async fn write(
         &mut self,
-        fs: &S3Filesystem<Client>,
-        handle: &FileHandle<Client>,
+        fs: &S3Filesystem<Data>,
+        handle: &FileHandle<Data>,
         offset: u64,
         data: &[u8],
         fh: fuser::FileHandle,
@@ -221,61 +223,37 @@ where
         }
     }
 
-    /// Commit data to S3 and mark the upload as completed. In case it is an append request, start
-    /// a new request with the current offset and new etag.
+    /// Commit data to S3. An atomic upload completes. An append continues after the committed data.
     pub async fn commit(
         &mut self,
-        fs: &S3Filesystem<Client>,
-        handle: Arc<FileHandle<Client>>,
+        fs: &S3Filesystem<Data>,
+        handle: Arc<FileHandle<Data>>,
         fh: fuser::FileHandle,
     ) -> Result<(), Error> {
-        match &self {
+        match self {
             UploadState::Completed => return Ok(()),
             UploadState::Failed(e) => {
                 return Err(err!(*e, "upload already aborted for key {}", handle.location));
             }
-            _ => {}
+            UploadState::AppendInProgress { request, .. } => {
+                if let Err(e) = request.commit().await {
+                    let e = InodeError::from(e);
+                    *self = UploadState::Failed(e.to_errno());
+                    Self::finish_on_error(fs.metablock.clone(), handle.ino, &handle.location, fh).await;
+                    return Err(e.into());
+                }
+                debug!(key=%handle.location, "append committed");
+                return Ok(());
+            }
+            UploadState::MPUInProgress { .. } => {}
         };
 
-        match std::mem::replace(self, UploadState::Completed) {
-            UploadState::AppendInProgress {
-                request,
-                initial_etag,
-                written_bytes,
-            } => {
-                let current_offset = request.current_offset();
-                let (etag, checksum_algorithm) = match Self::commit_append(request, &handle.location).await {
-                    Ok(result) => result,
-                    Err(e) => {
-                        *self = UploadState::Failed(e.to_errno());
-                        Self::finish_on_error(fs.metablock.clone(), handle.ino, &handle.location, fh).await;
-                        return Err(e.into());
-                    }
-                };
-
-                // Restart append request. It takes the checksum algorithm of the finished request and
-                // sends no HeadObject. A change to the object fails its next PutObject (`If-Match`).
-                let initial_etag = etag.or(initial_etag);
-                let request = fs.uploader.start_incremental_upload(
-                    handle.location.bucket_name().to_owned(),
-                    handle.location.full_key().to_string(),
-                    current_offset,
-                    initial_etag.clone(),
-                    Some(checksum_algorithm),
-                );
-                *self = UploadState::AppendInProgress {
-                    request,
-                    initial_etag: initial_etag.clone(),
-                    written_bytes,
-                };
-            }
-            UploadState::MPUInProgress { request, .. } => {
-                Self::complete_upload(fs.metablock.clone(), handle.ino, &handle.location, request, fh)
-                    .await
-                    .inspect_err(|e| *self = UploadState::Failed(e.to_errno()))?;
-            }
-            UploadState::Failed(_) | UploadState::Completed => unreachable!("checked above"),
-        }
+        let UploadState::MPUInProgress { request } = std::mem::replace(self, UploadState::Completed) else {
+            unreachable!("checked above");
+        };
+        Self::complete_upload(fs.metablock.clone(), handle.ino, &handle.location, request, fh)
+            .await
+            .inspect_err(|e| *self = UploadState::Failed(e.to_errno()))?;
         Ok(())
     }
 
@@ -284,8 +262,8 @@ where
     /// don't complete the upload but mark the handle as flushed.
     pub async fn complete(
         &mut self,
-        fs: &S3Filesystem<Client>,
-        handle: Arc<FileHandle<Client>>,
+        fs: &S3Filesystem<Data>,
+        handle: Arc<FileHandle<Data>>,
         pid: u32,
         open_pid: u32,
         fh: fuser::FileHandle,
@@ -299,7 +277,7 @@ where
                 }
             }
             UploadState::MPUInProgress { request, .. } => {
-                if request.size() == 0 {
+                if request.offset() == 0 {
                     debug!(key=%handle.location, "not completing upload because nothing was written yet");
                     return Self::flush_writer(fs, handle.ino, handle.clone(), fh).await;
                 }
@@ -322,19 +300,7 @@ where
         };
 
         match std::mem::replace(self, UploadState::Completed) {
-            UploadState::AppendInProgress {
-                request, initial_etag, ..
-            } => Self::complete_append(
-                fs.metablock.clone(),
-                handle.ino,
-                &handle.location,
-                request,
-                initial_etag,
-                fh,
-            )
-            .await
-            .inspect_err(|e| *self = UploadState::Failed(e.to_errno()))?,
-            UploadState::MPUInProgress { request, .. } => {
+            UploadState::AppendInProgress { request, .. } | UploadState::MPUInProgress { request } => {
                 Self::complete_upload(fs.metablock.clone(), handle.ino, &handle.location, request, fh)
                     .await
                     .inspect_err(|e| *self = UploadState::Failed(e.to_errno()))?
@@ -365,19 +331,17 @@ where
             UploadState::Completed => return Ok(None),
             // A previous upload attempt failed and returned the file to its remote state.
             UploadState::Failed(_) => {
-                return Err(InodeError::upload_error(
-                    UploadError::<Client::ClientError>::UploadAlreadyTerminated,
-                    key.clone(),
-                ));
+                let source = std::io::Error::other("upload was already terminated because of previous failures");
+                let error = WriteError::new(WriteErrorKind::Other, source, Default::default());
+                return Err(error.into());
             }
             _ => {}
         }
 
         let result = match std::mem::replace(self, UploadState::Completed) {
-            UploadState::AppendInProgress {
-                request, initial_etag, ..
-            } => Self::complete_append(metablock, ino, key, request, initial_etag, fh).await,
-            UploadState::MPUInProgress { request, .. } => Self::complete_upload(metablock, ino, key, request, fh).await,
+            UploadState::AppendInProgress { request, .. } | UploadState::MPUInProgress { request } => {
+                Self::complete_upload(metablock, ino, key, request, fh).await
+            }
             UploadState::Failed(_) | UploadState::Completed => unreachable!("checked above"),
         };
         // Keep the failure for the opener, whose close or fsync must report it.
@@ -390,56 +354,19 @@ where
         metablock: Arc<dyn Metablock>,
         ino: INodeNo,
         key: &S3Location,
-        upload: UploadRequest<Client>,
+        upload: Data::Writer,
         fh: fuser::FileHandle,
     ) -> Result<Lookup, InodeError> {
-        let size = upload.size();
+        let size = upload.offset();
         match upload.complete().await {
-            Ok(put_result) => {
-                debug!(etag=?put_result.etag.as_str(), %key, size, "put succeeded");
-                metablock.finish_writing(ino, Some(put_result.etag), fh).await
+            Ok(etag) => {
+                debug!(etag=?etag.as_str(), %key, size, "put succeeded");
+                metablock.finish_writing(ino, Some(etag), fh).await
             }
             Err(e) => {
                 Self::finish_on_error(metablock, ino, key, fh).await;
-                Err(InodeError::upload_error(e, key.clone()))
+                Err(e.into())
             }
-        }
-    }
-
-    async fn complete_append(
-        metablock: Arc<dyn Metablock>,
-        ino: INodeNo,
-        key: &S3Location,
-        upload: AppendUploadRequest<Client>,
-        initial_etag: Option<ETag>,
-        fh: fuser::FileHandle,
-    ) -> Result<Lookup, InodeError> {
-        match Self::commit_append(upload, key).await {
-            Ok((etag, _)) => {
-                let etag = etag.or(initial_etag);
-                metablock.finish_writing(ino, etag, fh).await
-            }
-            Err(err) => {
-                Self::finish_on_error(metablock, ino, key, fh).await;
-                Err(err)
-            }
-        }
-    }
-
-    async fn commit_append(
-        upload: AppendUploadRequest<Client>,
-        key: &S3Location,
-    ) -> Result<(Option<ETag>, Option<ChecksumAlgorithm>), InodeError> {
-        match upload.complete().await {
-            Ok((Some(result), checksum_algorithm)) => {
-                debug!(%key, "put succeeded");
-                Ok((Some(result.etag), checksum_algorithm))
-            }
-            Ok((None, checksum_algorithm)) => {
-                debug!(%key, "no put required");
-                Ok((None, checksum_algorithm))
-            }
-            Err(e) => Err(InodeError::upload_error(e, key.clone())),
         }
     }
 
@@ -459,9 +386,9 @@ where
     /// PendingUploadHook to the inode for a future release/open to complete the delayed upload
     /// and clean up the writer.
     async fn flush_writer(
-        fs: &S3Filesystem<Client>,
+        fs: &S3Filesystem<Data>,
         ino: INodeNo,
-        handle: Arc<FileHandle<Client>>,
+        handle: Arc<FileHandle<Data>>,
         fh: fuser::FileHandle,
     ) -> Result<(), Error> {
         let pending_upload_hook = PendingUploadHook::new(fs.metablock.clone(), handle, fh);

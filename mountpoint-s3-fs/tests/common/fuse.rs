@@ -11,6 +11,7 @@ use mountpoint_s3_client::checksums::crc32c;
 use mountpoint_s3_client::config::S3ClientAuthConfig;
 use mountpoint_s3_client::types::{Checksum, PutObjectSingleParams, UploadChecksum};
 use mountpoint_s3_fs::data_cache::DataCache;
+use mountpoint_s3_fs::data_client::PrefetchUploadClient;
 use mountpoint_s3_fs::fuse::session::FuseSession;
 use mountpoint_s3_fs::fuse::{ErrorLogger, S3FuseFilesystem};
 #[cfg(feature = "manifest")]
@@ -18,6 +19,7 @@ use mountpoint_s3_fs::manifest::{Manifest, ManifestMetablock};
 use mountpoint_s3_fs::memory::{CandidateSize, MINIMUM_MEM_LIMIT, PagedPool};
 use mountpoint_s3_fs::prefetch::PrefetcherBuilder;
 use mountpoint_s3_fs::s3::{Prefix, S3Path};
+use mountpoint_s3_fs::upload::UploaderConfig;
 use mountpoint_s3_fs::{MetadataClient, Runtime, S3Filesystem, S3FilesystemConfig, Superblock, SuperblockConfig};
 use nix::fcntl::{self, FdFlag};
 use tempfile::TempDir;
@@ -160,6 +162,7 @@ pub struct TestSessionConfig {
     pub part_size: usize,
     pub initial_read_window_size: usize,
     pub filesystem_config: S3FilesystemConfig,
+    pub uploader_config: UploaderConfig,
     pub auth_config: S3ClientAuthConfig,
     // If true, the test session will be created by opening and passing
     // FUSE device using `Session::from_fd`, otherwise `Session::new` will be used.
@@ -181,6 +184,7 @@ impl Default for TestSessionConfig {
             part_size,
             initial_read_window_size,
             filesystem_config: Default::default(),
+            uploader_config: Default::default(),
             auth_config: Default::default(),
             pass_fuse_fd: false,
             max_worker_threads: 16,
@@ -292,29 +296,34 @@ fn create_filesystem<Client, Metadata>(
     runtime: Runtime,
     s3_path: S3Path,
     filesystem_config: S3FilesystemConfig,
+    uploader_config: UploaderConfig,
     #[cfg(feature = "manifest")] manifest: Option<Manifest>,
-) -> S3Filesystem<Client>
+) -> S3Filesystem<PrefetchUploadClient<Client>>
 where
     Client: ObjectClient + Clone + Send + Sync + 'static,
     Metadata: MetadataClient + Clone + 'static,
 {
+    let data_client = PrefetchUploadClient::new(
+        client,
+        prefetcher_builder,
+        runtime,
+        pool.clone(),
+        Default::default(),
+        uploader_config,
+        filesystem_config.read_only,
+    );
+
     #[cfg(feature = "manifest")]
     if let Some(manifest) = manifest {
         return S3Filesystem::new(
-            client,
-            prefetcher_builder,
-            pool,
-            runtime,
+            data_client,
             ManifestMetablock::new(manifest.clone()).expect("metablock must be created"),
             filesystem_config,
         );
     };
 
     S3Filesystem::new(
-        client,
-        prefetcher_builder,
-        pool,
-        runtime,
+        data_client,
         Superblock::new(
             metadata,
             s3_path,
@@ -364,6 +373,7 @@ where
         runtime,
         s3_path,
         test_config.filesystem_config,
+        test_config.uploader_config,
         #[cfg(feature = "manifest")]
         test_config.manifest,
     );

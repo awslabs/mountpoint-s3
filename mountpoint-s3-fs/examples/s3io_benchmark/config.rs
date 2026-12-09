@@ -119,12 +119,6 @@ pub enum ChecksumAlgorithm {
     Crc64nvme,
     #[serde(rename = "CRC32C")]
     Crc32c,
-    #[serde(rename = "CRC32")]
-    Crc32,
-    #[serde(rename = "SHA1")]
-    Sha1,
-    #[serde(rename = "SHA256")]
-    Sha256,
 }
 
 /// Errors that can occur during configuration parsing and validation

@@ -27,6 +27,7 @@ use mountpoint_s3_client::config::{
     Allocator, CredentialsProvider, CredentialsProviderStaticOptions, RustLogAdapter, S3ClientAuthConfig,
 };
 use mountpoint_s3_client::mock_client::MockClient;
+use mountpoint_s3_fs::data_client::PrefetchUploadClient;
 use mountpoint_s3_fs::fs::{DirectoryEntry, DirectoryReplier};
 use mountpoint_s3_fs::memory::{CandidateSize, PagedPool};
 use mountpoint_s3_fs::metrics::metrics_tracing_span_layer;
@@ -65,7 +66,7 @@ pub fn make_test_filesystem_with_client<Client>(
     bucket: &str,
     prefix: &Prefix,
     config: S3FilesystemConfig,
-) -> S3Filesystem<Client>
+) -> S3Filesystem<PrefetchUploadClient<Client>>
 where
     Client: ObjectClient + Clone + Send + Sync + 'static,
 {
@@ -79,7 +80,7 @@ pub fn make_test_filesystem_with_in_memory_metadata(
     bucket: &str,
     prefix: &Prefix,
     config: S3FilesystemConfig,
-) -> (Arc<MockClient>, S3Filesystem<Arc<MockClient>>) {
+) -> (Arc<MockClient>, S3Filesystem<PrefetchUploadClient<Arc<MockClient>>>) {
     let (client, pool) = make_test_client_and_pool(bucket);
     let metadata = InMemoryMetadata::new(client.mock_bucket().clone());
     let fs = make_test_filesystem_with_metadata(client.clone(), metadata, pool, bucket, prefix, config);
@@ -94,7 +95,7 @@ pub fn make_test_filesystem_with_metadata<Client, Metadata>(
     bucket: &str,
     prefix: &Prefix,
     config: S3FilesystemConfig,
-) -> S3Filesystem<Client>
+) -> S3Filesystem<PrefetchUploadClient<Client>>
 where
     Client: ObjectClient + Clone + Send + Sync + 'static,
     Metadata: MetadataClient + Clone + 'static,
@@ -109,7 +110,19 @@ where
             s3_personality: config.s3_personality,
         },
     );
-    S3Filesystem::new(client, prefetcher_builder, pool, runtime, superblock, config)
+    S3Filesystem::new(
+        PrefetchUploadClient::new(
+            client,
+            prefetcher_builder,
+            runtime,
+            pool,
+            Default::default(),
+            Default::default(),
+            config.read_only,
+        ),
+        superblock,
+        config,
+    )
 }
 
 #[track_caller]

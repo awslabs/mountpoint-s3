@@ -22,6 +22,7 @@ use mountpoint_s3_fs::fs::{CacheConfig, UploadChecksumAlgorithm};
 #[cfg(feature = "s3_tests")]
 use mountpoint_s3_fs::memory::write_buffer_budget_for;
 use mountpoint_s3_fs::s3::S3Personality;
+use mountpoint_s3_fs::upload::UploaderConfig;
 
 use crate::common::fuse::{self, TestSessionConfig, TestSessionCreator, read_dir_to_entry_names};
 #[cfg(all(feature = "s3_tests", not(feature = "s3express_tests")))]
@@ -541,10 +542,7 @@ async fn write_too_big_test(creator_fn: impl TestSessionCreator, write_size: usi
 
     let config = TestSessionConfig {
         part_size: WRITE_TOO_BIG_PART_SIZE,
-        filesystem_config: S3FilesystemConfig {
-            max_upload_parts: WRITE_TOO_BIG_MAX_PARTS,
-            ..Default::default()
-        },
+        uploader_config: UploaderConfig::default().max_upload_parts(WRITE_TOO_BIG_MAX_PARTS),
         ..Default::default()
     };
     let test_session = creator_fn("write_too_big_test", config).await;
@@ -678,10 +676,7 @@ async fn write_with_storage_class_test(creator_fn: impl TestSessionCreator, stor
     const KEY: &str = "new.txt";
 
     let config = TestSessionConfig {
-        filesystem_config: S3FilesystemConfig {
-            storage_class: storage_class.map(String::from),
-            ..Default::default()
-        },
+        uploader_config: UploaderConfig::default().storage_class(storage_class.map(String::from)),
         ..Default::default()
     };
     let test_session = creator_fn("write_with_storage_class_test", config).await;
@@ -720,10 +715,7 @@ async fn write_with_invalid_storage_class_test(creator_fn: impl TestSessionCreat
     const KEY: &str = "new.txt";
 
     let config = TestSessionConfig {
-        filesystem_config: S3FilesystemConfig {
-            storage_class: Some(storage_class.to_owned()),
-            ..Default::default()
-        },
+        uploader_config: UploaderConfig::default().storage_class(Some(storage_class.to_owned())),
         ..Default::default()
     };
     let test_session = creator_fn("write_with_storage_class_test", config).await;
@@ -1441,7 +1433,7 @@ async fn write_with_sse_settings_test(policy: &str, sse: ServerSideEncryption, s
         .to_string()
         .replace("__SSE_KEY_ARN__", get_test_kms_key_id().as_str());
     let mut test_config = TestSessionConfig::default().with_credentials(get_scoped_down_credentials(&policy).await);
-    test_config.filesystem_config.server_side_encryption = sse;
+    test_config.uploader_config = UploaderConfig::default().server_side_encryption(sse);
     let test_session = fuse::s3_session::new("sse_with_policy_test", test_config).await;
     let file_name = "hello";
     let path = test_session.mount_path().join(file_name);
@@ -1596,11 +1588,8 @@ async fn write_checksums_test(
     const KEY: &str = "dir/new.txt";
 
     let config = TestSessionConfig {
-        filesystem_config: S3FilesystemConfig {
-            upload_checksum_algorithm: algorithm,
-            ..Default::default()
-        }
-        .upload_mode(upload_mode),
+        filesystem_config: S3FilesystemConfig::default().upload_mode(upload_mode),
+        uploader_config: UploaderConfig::default().default_checksum_algorithm(algorithm),
         ..Default::default()
     };
     let part_size = config.part_size;
@@ -2227,10 +2216,9 @@ async fn infer_content_type_test(
     key: &str,
     expected_content_type: &str,
 ) {
-    let mut filesystem_config = S3FilesystemConfig::default().upload_mode(upload_mode);
-    filesystem_config.content_type_detection = ContentTypeDetection::Auto;
     let config = TestSessionConfig {
-        filesystem_config,
+        filesystem_config: S3FilesystemConfig::default().upload_mode(upload_mode),
+        uploader_config: UploaderConfig::default().content_type_detection(ContentTypeDetection::Auto),
         ..Default::default()
     };
     let test_session = creator_fn(test_name, config).await;
@@ -2248,14 +2236,14 @@ async fn infer_content_type_test(
 
 #[cfg(feature = "s3_tests")]
 async fn infer_content_type_overwrite_test(creator_fn: impl TestSessionCreator, upload_mode: UploadMode) {
-    let mut filesystem_config = S3FilesystemConfig {
+    let filesystem_config = S3FilesystemConfig {
         allow_overwrite: true,
         ..Default::default()
     }
     .upload_mode(upload_mode);
-    filesystem_config.content_type_detection = ContentTypeDetection::Auto;
     let config = TestSessionConfig {
         filesystem_config,
+        uploader_config: UploaderConfig::default().content_type_detection(ContentTypeDetection::Auto),
         ..Default::default()
     };
     let test_session = creator_fn("infer_content_type_overwrite_test", config).await;

@@ -6,6 +6,7 @@ use std::time::Instant;
 use clap::{Parser, value_parser};
 use mountpoint_s3_client::S3CrtClient;
 use mountpoint_s3_client::config::{EndpointConfig, RustLogAdapter, S3ClientConfig};
+use mountpoint_s3_fs::data_client::PrefetchUploadClient;
 use mountpoint_s3_fs::fuse::S3FuseFilesystem;
 use mountpoint_s3_fs::fuse::config::{FuseOptions, FuseSessionConfig, MountPoint};
 use mountpoint_s3_fs::fuse::session::FuseSession;
@@ -190,7 +191,19 @@ fn mount_file_system(
             s3_personality: filesystem_config.s3_personality,
         },
     );
-    let fs = S3Filesystem::new(client, prefetcher_builder, pool, runtime, superblock, filesystem_config);
+    let fs = S3Filesystem::new(
+        PrefetchUploadClient::new(
+            client,
+            prefetcher_builder,
+            runtime,
+            pool.clone(),
+            Default::default(),
+            Default::default(),
+            filesystem_config.read_only,
+        ),
+        superblock,
+        filesystem_config,
+    );
 
     let options = FuseOptions {
         read_only: true,

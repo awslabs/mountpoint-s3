@@ -17,6 +17,7 @@ use fuser::{FileHandle, FileType};
 use futures::future::{BoxFuture, FutureExt};
 use mountpoint_s3_client::ObjectClient;
 use mountpoint_s3_client::mock_client::{MockClient, MockObject};
+use mountpoint_s3_fs::data_client::PrefetchUploadClient;
 use mountpoint_s3_fs::fs::{CacheConfig, Errno, INodeNo, OpenFlags, ToErrno};
 use mountpoint_s3_fs::s3::Prefix;
 use mountpoint_s3_fs::{S3Filesystem, S3FilesystemConfig};
@@ -189,7 +190,7 @@ pub struct Harness {
     /// Reference model for the system under test (SUT) to be compared against.
     reference: Reference,
     /// The system under test (SUT) that we compare against the [Self::reference].
-    fs: S3Filesystem<Arc<MockClient>>,
+    fs: S3Filesystem<PrefetchUploadClient<Arc<MockClient>>>,
     /// An S3 client, used for performing operations against the 'remote' S3.
     client: Arc<MockClient>,
     bucket: String,
@@ -199,7 +200,7 @@ pub struct Harness {
 impl Harness {
     /// Create a new test harness
     pub fn new(
-        fs: S3Filesystem<Arc<MockClient>>,
+        fs: S3Filesystem<PrefetchUploadClient<Arc<MockClient>>>,
         client: Arc<MockClient>,
         reference: Reference,
         bucket: &str,

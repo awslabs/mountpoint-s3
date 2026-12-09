@@ -4,13 +4,12 @@ use mountpoint_s3_client::error_metadata::ProvideErrorMetadata;
 use std::ffi::OsString;
 use thiserror::Error;
 
+use crate::data_client::WriteError;
 use crate::fs::error_metadata::{ErrorMetadata, MOUNTPOINT_ERROR_CLIENT, MOUNTPOINT_ERROR_FS_READ_ONLY};
 #[cfg(feature = "manifest")]
 use crate::manifest::ManifestError;
 use crate::memory::WriteHandleLimitError;
-use crate::metablock::S3Location;
 use crate::sync::Arc;
-use crate::upload::UploadError;
 
 use super::INodeNo;
 
@@ -123,18 +122,11 @@ impl InodeError {
             metadata,
         }
     }
+}
 
-    pub fn upload_error<E>(err: UploadError<E>, key: S3Location) -> Self
-    where
-        E: ProvideErrorMetadata + std::error::Error + Send + Sync + 'static,
-    {
-        let metadata = ErrorMetadata {
-            client_error_meta: err.meta(),
-            error_code: Some(MOUNTPOINT_ERROR_CLIENT.to_string()),
-            s3_bucket_name: Some(key.bucket_name().to_string()),
-            s3_object_key: Some(key.full_key().to_string()),
-        };
-        let metadata = Box::new(metadata);
+impl From<WriteError> for InodeError {
+    fn from(err: WriteError) -> Self {
+        let metadata = Box::new(err.metadata().clone());
         InodeError::ClientError {
             source: Arc::new(anyhow!(err)),
             metadata,

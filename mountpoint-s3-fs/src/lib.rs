@@ -6,6 +6,7 @@ pub mod checksums;
 mod config;
 pub mod content_type;
 pub mod data_cache;
+pub mod data_client;
 pub mod fs;
 pub mod fuse;
 pub mod logging;
