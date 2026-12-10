@@ -1,3 +1,5 @@
+// Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
 use std::ops::Range;
 use std::time::Instant;
 
@@ -13,7 +15,7 @@ use crate::data_cache::{BlockIndex, DataCache};
 use crate::memory::PagedPool;
 use crate::object::ObjectId;
 use crate::prefetch::backpressure_controller::ReadWindowAlignmentConfig;
-use crate::sync::Arc;
+use crate::sync::{Arc, async_channel};
 
 use super::PrefetchReadError;
 use super::backpressure_controller::{BackpressureConfig, BackpressureLimiter, new_backpressure_controller};
@@ -24,12 +26,45 @@ use super::part_stream::{
 };
 use super::task::RequestTask;
 
+/// Bound background cache fills across all files. Producers yield after delivering their
+/// current block, so queued writes cannot retain the entire download buffer pool.
+#[derive(Clone, Debug)]
+struct CacheWriteSlots {
+    available: async_channel::Receiver<()>,
+    returned: async_channel::Sender<()>,
+}
+
+impl CacheWriteSlots {
+    fn new() -> Self {
+        let (returned, available) = async_channel::bounded(16);
+        for _ in 0..16 {
+            returned.try_send(()).unwrap();
+        }
+        Self { available, returned }
+    }
+
+    async fn acquire(&self) -> CacheWritePermit {
+        self.available.recv().await.expect("cache slot sender remains alive");
+        CacheWritePermit(self.returned.clone())
+    }
+}
+
+struct CacheWritePermit(async_channel::Sender<()>);
+
+impl Drop for CacheWritePermit {
+    fn drop(&mut self) {
+        // The receiver can close when the filesystem is shutting down.
+        let _ = self.0.try_send(());
+    }
+}
+
 /// [ObjectPartStream] implementation which maintains a [DataCache] for the object data
 /// retrieved by an [ObjectClient].
 #[derive(Debug)]
 pub struct CachingPartStream<Cache, Client: ObjectClient + Clone + Send + Sync + 'static> {
     cache: Arc<Cache>,
     runtime: Runtime,
+    write_slots: CacheWriteSlots,
     client: Client,
     pool: PagedPool,
 }
@@ -38,6 +73,7 @@ impl<Cache, Client: ObjectClient + Clone + Send + Sync + 'static> CachingPartStr
     pub fn new(runtime: Runtime, client: Client, pool: PagedPool, cache: Cache) -> Self {
         Self {
             cache: Arc::new(cache),
+            write_slots: CacheWriteSlots::new(),
             runtime,
             client,
             pool,
@@ -68,6 +104,7 @@ where
                 self.client.clone(),
                 self.cache.clone(),
                 self.runtime.clone(),
+                self.write_slots.clone(),
                 backpressure_limiter,
                 config,
             );
@@ -94,6 +131,7 @@ struct CachingRequest<Client: ObjectClient, Cache> {
     client: Client,
     cache: Arc<Cache>,
     runtime: Runtime,
+    write_slots: CacheWriteSlots,
     backpressure_limiter: BackpressureLimiter,
     config: RequestTaskConfig,
 }
@@ -107,6 +145,7 @@ where
         client: Client,
         cache: Arc<Cache>,
         runtime: Runtime,
+        write_slots: CacheWriteSlots,
         backpressure_limiter: BackpressureLimiter,
         config: RequestTaskConfig,
     ) -> Self {
@@ -114,6 +153,7 @@ where
             client,
             cache,
             runtime,
+            write_slots,
             backpressure_limiter,
             config,
         }
@@ -240,6 +280,7 @@ where
             block_offset: block_range.start * block_size,
             cache: self.cache.clone(),
             runtime: self.runtime.clone(),
+            write_slots: self.write_slots.clone(),
         };
         part_composer.try_compose_parts(request_stream, range).await;
     }
@@ -264,6 +305,7 @@ struct CachingPartComposer<E: std::error::Error, Cache, Runtime: Spawn> {
     block_offset: u64,
     cache: Arc<Cache>,
     runtime: Runtime,
+    write_slots: CacheWriteSlots,
 }
 
 impl<E, Cache, Runtime> CachingPartComposer<E, Cache, Runtime>
@@ -353,7 +395,8 @@ where
                 };
 
                 // We have a full block: write it to the cache and move on to the next one.
-                self.update_cache(block, self.block_index, self.block_offset, &self.cache_key, range);
+                self.update_cache(block, self.block_index, self.block_offset, &self.cache_key, range)
+                    .await;
                 self.block_index += 1;
                 self.block_offset += block_size;
             }
@@ -374,12 +417,13 @@ where
                 self.block_offset,
                 &self.cache_key,
                 range,
-            );
+            )
+            .await;
         }
         Ok(())
     }
 
-    fn update_cache(
+    async fn update_cache(
         &self,
         block: ChecksummedBytes,
         block_index: u64,
@@ -387,10 +431,12 @@ where
         object_id: &ObjectId,
         range: RequestRange,
     ) {
+        let permit = self.write_slots.acquire().await;
         let object_id = object_id.clone();
         let cache = self.cache.clone();
         self.runtime
             .spawn(async move {
+                let _permit = permit;
                 let start = Instant::now();
                 if let Err(error) = cache
                     .put_block(object_id.clone(), block_index, block_offset, block, range.object_size())
@@ -448,6 +494,103 @@ mod tests {
 
     const KB: usize = 1024;
     const MB: usize = 1024 * 1024;
+
+    struct DelayedCache {
+        inner: InMemoryDataCache,
+        release: async_channel::Receiver<()>,
+        completed: async_channel::Sender<()>,
+    }
+
+    #[async_trait::async_trait]
+    impl DataCache for DelayedCache {
+        async fn get_block(
+            &self,
+            key: &ObjectId,
+            index: BlockIndex,
+            offset: u64,
+            size: usize,
+            cursor: Option<super::super::CursorId>,
+        ) -> crate::data_cache::DataCacheResult<Option<ChecksummedBytes>> {
+            self.inner.get_block(key, index, offset, size, cursor).await
+        }
+        async fn put_block(
+            &self,
+            key: ObjectId,
+            index: BlockIndex,
+            offset: u64,
+            bytes: ChecksummedBytes,
+            size: usize,
+        ) -> crate::data_cache::DataCacheResult<()> {
+            self.release.recv().await.unwrap();
+            self.inner.put_block(key, index, offset, bytes, size).await?;
+            self.completed.send(()).await.unwrap();
+            Ok(())
+        }
+        fn block_size(&self) -> u64 {
+            self.inner.block_size()
+        }
+    }
+
+    #[test]
+    fn slow_cache_bounds_pending_fills_without_losing_blocks() {
+        use futures::{pin_mut, poll};
+        use std::task::Poll;
+        let (release, blocked) = async_channel::unbounded();
+        let (completed, done) = async_channel::unbounded();
+        let cache = Arc::new(DelayedCache {
+            inner: InMemoryDataCache::new(16),
+            release: blocked,
+            completed,
+        });
+        let runtime = Runtime::new(ThreadPool::builder().pool_size(1).create().unwrap());
+        let (_queue, producer) = unbounded_part_queue::<MockClient>();
+        let id = ObjectId::new("key".to_owned(), ETag::for_tests());
+        let range = RequestRange::new(17 * 16, 0, 17 * 16);
+        let composer = CachingPartComposer {
+            part_queue_producer: producer,
+            cache_key: id.clone(),
+            original_range: range,
+            block_index: 0,
+            block_offset: 0,
+            cache: cache.clone(),
+            runtime,
+            write_slots: CacheWriteSlots::new(),
+        };
+        block_on(async {
+            for index in 0..16u64 {
+                composer
+                    .update_cache(
+                        ChecksummedBytes::new(vec![index as u8; 16].into()),
+                        index,
+                        index * 16,
+                        &id,
+                        range,
+                    )
+                    .await;
+            }
+            let extra = composer.update_cache(ChecksummedBytes::new(vec![16; 16].into()), 16, 256, &id, range);
+            pin_mut!(extra);
+            let pending = matches!(poll!(&mut extra), Poll::Pending);
+            for _ in 0..17 {
+                release.send(()).await.unwrap();
+            }
+            assert!(pending, "a slow cache must not accumulate more than 16 pending fills");
+            extra.await;
+            for _ in 0..17 {
+                done.recv().await.unwrap();
+            }
+            for index in 0..17u64 {
+                let bytes = cache
+                    .get_block(&id, index, index * 16, 17 * 16, None)
+                    .await
+                    .unwrap()
+                    .expect("backpressure must preserve cache fills")
+                    .into_bytes()
+                    .unwrap();
+                assert_eq!(&bytes[..], &[index as u8; 16]);
+            }
+        });
+    }
 
     #[test_case(1 * MB, 8 * MB, 16 * MB, 0, 16 * MB; "whole object")]
     #[test_case(1 * MB, 8 * MB, 16 * MB, 1 * MB, 3 * MB + 512 * KB; "aligned offset")]
