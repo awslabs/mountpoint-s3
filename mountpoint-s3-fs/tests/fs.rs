@@ -12,6 +12,7 @@ use mountpoint_s3_client::S3CrtClient;
 use mountpoint_s3_client::config::S3ClientConfig;
 #[cfg(all(feature = "s3_tests", not(feature = "s3express_tests")))]
 use mountpoint_s3_client::error_metadata::ClientErrorMetadata;
+use mountpoint_s3_fs::data_client::PrefetchUploadClient;
 #[cfg(feature = "s3_tests")]
 use mountpoint_s3_fs::fs::error_metadata::MOUNTPOINT_ERROR_LOOKUP_NONEXISTENT;
 #[cfg(all(feature = "s3_tests", not(feature = "s3express_tests")))]
@@ -58,7 +59,7 @@ fn test_crt_client_config(server: &MockServer) -> S3ClientConfig {
 async fn make_mock_server_filesystem(
     prefix: &Prefix,
     config: S3FilesystemConfig,
-) -> MockServerGuard<S3Filesystem<S3CrtClient>> {
+) -> MockServerGuard<S3Filesystem<PrefetchUploadClient<S3CrtClient>>> {
     make_mock_server_filesystem_with_client_config(prefix, config, test_crt_client_config).await
 }
 
@@ -71,7 +72,7 @@ async fn make_mock_server_filesystem_with_client_config(
     prefix: &Prefix,
     config: S3FilesystemConfig,
     client_config: impl FnOnce(&MockServer) -> S3ClientConfig,
-) -> MockServerGuard<S3Filesystem<S3CrtClient>> {
+) -> MockServerGuard<S3Filesystem<PrefetchUploadClient<S3CrtClient>>> {
     let server = MockServer::config()
         .bucket(bucket_for(config.s3_personality))
         .build()
@@ -856,7 +857,7 @@ async fn make_test_filesystem_with_failing_upload(
     key: &str,
     part_size: usize,
     accepted_parts: u32,
-) -> MockServerGuard<S3Filesystem<S3CrtClient>> {
+) -> MockServerGuard<S3Filesystem<PrefetchUploadClient<S3CrtClient>>> {
     let fs = make_mock_server_filesystem_with_client_config(&Default::default(), Default::default(), |server| {
         test_crt_client_config(server).part_size(part_size)
     })
@@ -1657,7 +1658,7 @@ async fn test_lookup_forbidden() {
     );
 }
 
-async fn new_local_file(fs: &S3Filesystem<S3CrtClient>, filename: &str) {
+async fn new_local_file(fs: &S3Filesystem<PrefetchUploadClient<S3CrtClient>>, filename: &str) {
     let mode = libc::S_IFREG | libc::S_IRWXU; // regular file + 0700 permissions
     let dentry = fs.mknod(INodeNo::ROOT, filename.as_ref(), mode, 0, 0).await.unwrap();
     assert_eq!(dentry.attr.size, 0);
@@ -1675,7 +1676,7 @@ async fn new_local_file(fs: &S3Filesystem<S3CrtClient>, filename: &str) {
 }
 
 async fn ls(
-    fs: &S3Filesystem<S3CrtClient>,
+    fs: &S3Filesystem<PrefetchUploadClient<S3CrtClient>>,
     dir_handle: FileHandle,
     offset: u64,
     max_entries: usize,

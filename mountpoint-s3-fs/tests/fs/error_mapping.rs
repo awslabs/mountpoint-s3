@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use mountpoint_s3_client::S3CrtClient;
 use mountpoint_s3_client::error_metadata::ClientErrorMetadata;
+use mountpoint_s3_fs::data_client::PrefetchUploadClient;
 use mountpoint_s3_fs::fs::error_metadata::{
     ErrorMetadata, MOUNTPOINT_ERROR_CLIENT, MOUNTPOINT_ERROR_LOOKUP_NONEXISTENT,
 };
@@ -38,7 +39,10 @@ enum MetadataOperation {
 
 impl MetadataOperation {
     /// Run the operation on `fs` and return its error. The test fails if the operation succeeds.
-    async fn run_to_error(self, fs: &MockServerGuard<S3Filesystem<S3CrtClient>>) -> mountpoint_s3_fs::fs::Error {
+    async fn run_to_error(
+        self,
+        fs: &MockServerGuard<S3Filesystem<PrefetchUploadClient<S3CrtClient>>>,
+    ) -> mountpoint_s3_fs::fs::Error {
         let result = match self {
             Self::Lookup => fs.lookup(INodeNo::ROOT, KEY.as_ref()).await.map(|_| ()),
             Self::Readdir => match fs.opendir(INodeNo::ROOT, OpenFlags::empty()).await {

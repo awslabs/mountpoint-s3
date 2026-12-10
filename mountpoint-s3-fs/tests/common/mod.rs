@@ -27,8 +27,9 @@ use mountpoint_s3_client::config::{
     Allocator, CredentialsProvider, CredentialsProviderStaticOptions, RustLogAdapter, S3ClientAuthConfig,
 };
 use mountpoint_s3_client::mock_client::MockClient;
+use mountpoint_s3_fs::data_client::{DataClient, InMemoryData, PrefetchUploadClient};
 use mountpoint_s3_fs::fs::{DirectoryEntry, DirectoryReplier};
-use mountpoint_s3_fs::memory::{CandidateSize, PagedPool};
+use mountpoint_s3_fs::memory::PagedPool;
 use mountpoint_s3_fs::metrics::metrics_tracing_span_layer;
 use mountpoint_s3_fs::prefetch::Prefetcher;
 use mountpoint_s3_fs::s3::{Bucket, Prefix, S3Path};
@@ -41,22 +42,9 @@ use tracing_subscriber::EnvFilter;
 use tracing_subscriber::prelude::__tracing_subscriber_SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
-/// The [MockClient] and memory pool used by [make_test_filesystem_with_in_memory_metadata].
-fn make_test_client_and_pool(bucket: &str) -> (Arc<MockClient>, PagedPool) {
-    let part_size = 1024 * 1024;
-    let client = Arc::new(
-        MockClient::config()
-            .bucket(bucket)
-            .part_size(part_size)
-            .enable_backpressure(true)
-            .initial_read_window_size(256 * 1024)
-            .build(),
-    );
-    let pool = PagedPool::config()
-        .with_candidate_sizes([CandidateSize::new(part_size)])
-        .with_minimum_memory_limit()
-        .build();
-    (client, pool)
+/// The [MockClient] used by [make_in_memory_test_filesystem].
+fn make_test_client(bucket: &str) -> Arc<MockClient> {
+    Arc::new(MockClient::config().bucket(bucket).part_size(1024 * 1024).build())
 }
 
 pub fn make_test_filesystem_with_client<Client>(
@@ -65,42 +53,51 @@ pub fn make_test_filesystem_with_client<Client>(
     bucket: &str,
     prefix: &Prefix,
     config: S3FilesystemConfig,
-) -> S3Filesystem<Client>
+) -> S3Filesystem<PrefetchUploadClient<Client>>
 where
     Client: ObjectClient + Clone + Send + Sync + 'static,
-{
-    make_test_filesystem_with_metadata(client.clone(), client, pool, bucket, prefix, config)
-}
-
-/// Like [make_test_filesystem], but the superblock uses an [InMemoryMetadata] backend over the
-/// same bucket as the returned [MockClient], which serves the data path. Metadata operations then
-/// complete synchronously, without going through [ObjectClient].
-pub fn make_test_filesystem_with_in_memory_metadata(
-    bucket: &str,
-    prefix: &Prefix,
-    config: S3FilesystemConfig,
-) -> (Arc<MockClient>, S3Filesystem<Arc<MockClient>>) {
-    let (client, pool) = make_test_client_and_pool(bucket);
-    let metadata = InMemoryMetadata::new(client.mock_bucket().clone());
-    let fs = make_test_filesystem_with_metadata(client.clone(), metadata, pool, bucket, prefix, config);
-    (client, fs)
-}
-
-/// A file system with separate data (`client`) and metadata (`metadata`) backends.
-pub fn make_test_filesystem_with_metadata<Client, Metadata>(
-    client: Client,
-    metadata: Metadata,
-    pool: PagedPool,
-    bucket: &str,
-    prefix: &Prefix,
-    config: S3FilesystemConfig,
-) -> S3Filesystem<Client>
-where
-    Client: ObjectClient + Clone + Send + Sync + 'static,
-    Metadata: MetadataClient + Clone + 'static,
 {
     let runtime = Runtime::new(ThreadPool::builder().pool_size(1).create().unwrap());
     let prefetcher_builder = Prefetcher::default_builder(client.clone());
+    let data_client = PrefetchUploadClient::new(
+        client.clone(),
+        prefetcher_builder,
+        runtime,
+        pool,
+        Default::default(),
+        Default::default(),
+        config.read_only,
+    );
+    make_test_filesystem_with_metadata(data_client, client, bucket, prefix, config)
+}
+
+/// A file system over a [MockClient]'s bucket, which it reads and writes through an
+/// [InMemoryMetadata] and an [InMemoryData]. Its operations complete synchronously, without going
+/// through [ObjectClient]. The returned [MockClient] serves the same bucket.
+pub fn make_in_memory_test_filesystem(
+    bucket: &str,
+    prefix: &Prefix,
+    config: S3FilesystemConfig,
+) -> (Arc<MockClient>, S3Filesystem<InMemoryData>) {
+    let client = make_test_client(bucket);
+    let metadata = InMemoryMetadata::new(client.mock_bucket().clone());
+    let data_client = InMemoryData::new(client.mock_bucket().clone());
+    let fs = make_test_filesystem_with_metadata(data_client, metadata, bucket, prefix, config);
+    (client, fs)
+}
+
+/// A file system with separate data (`data_client`) and metadata (`metadata`) backends.
+pub fn make_test_filesystem_with_metadata<Data, Metadata>(
+    data_client: Data,
+    metadata: Metadata,
+    bucket: &str,
+    prefix: &Prefix,
+    config: S3FilesystemConfig,
+) -> S3Filesystem<Data>
+where
+    Data: DataClient,
+    Metadata: MetadataClient + Clone + 'static,
+{
     let superblock = Superblock::new(
         metadata,
         S3Path::new(Bucket::new(bucket).unwrap(), prefix.clone()),
@@ -109,7 +106,7 @@ where
             s3_personality: config.s3_personality,
         },
     );
-    S3Filesystem::new(client, prefetcher_builder, pool, runtime, superblock, config)
+    S3Filesystem::new(data_client, superblock, config)
 }
 
 #[track_caller]

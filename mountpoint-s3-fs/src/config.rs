@@ -3,13 +3,15 @@ use futures::executor::block_on;
 use mountpoint_s3_client::ObjectClient;
 
 use crate::data_cache::{DataCacheConfig, DiskDataCache, ExpressDataCache, MultilevelDataCache};
+use crate::data_client::PrefetchUploadClient;
 use crate::fuse::config::FuseSessionConfig;
 use crate::fuse::session::FuseSession;
 use crate::fuse::{ErrorLogger, S3FuseFilesystem};
 use crate::memory::PagedPool;
 use crate::metablock::Metablock;
-use crate::prefetch::{Prefetcher, PrefetcherBuilder};
+use crate::prefetch::{Prefetcher, PrefetcherBuilder, PrefetcherConfig};
 use crate::sync::Arc;
+use crate::upload::UploaderConfig;
 use crate::{Runtime, S3Filesystem, S3FilesystemConfig};
 
 /// Configuration for a Mountpoint session
@@ -18,6 +20,8 @@ pub struct MountpointConfig {
     fuse_session_config: FuseSessionConfig,
     data_cache_config: DataCacheConfig,
     filesystem_config: S3FilesystemConfig,
+    prefetcher_config: PrefetcherConfig,
+    uploader_config: UploaderConfig,
     error_logger: Option<Box<dyn ErrorLogger + Send + Sync>>,
 }
 
@@ -40,8 +44,24 @@ impl MountpointConfig {
             fuse_session_config,
             data_cache_config,
             filesystem_config,
+            prefetcher_config: Default::default(),
+            uploader_config: Default::default(),
             error_logger: None,
         })
+    }
+
+    /// Set the configuration of the prefetcher, which reads objects. The default is
+    /// [PrefetcherConfig::default].
+    pub fn prefetcher_config(mut self, prefetcher_config: PrefetcherConfig) -> Self {
+        self.prefetcher_config = prefetcher_config;
+        self
+    }
+
+    /// Set the configuration of the uploader, which writes objects. The default is
+    /// [UploaderConfig::default].
+    pub fn uploader_config(mut self, uploader_config: UploaderConfig) -> Self {
+        self.uploader_config = uploader_config;
+        self
     }
 
     /// Set the [Self::error_logger] field
@@ -64,14 +84,16 @@ impl MountpointConfig {
         let prefetcher_builder =
             create_prefetcher_builder(self.data_cache_config, &client, &runtime, memory_pool.clone())?;
         tracing::trace!(filesystem_config=?self.filesystem_config, "creating file system");
-        let fs = S3Filesystem::new(
+        let data_client = PrefetchUploadClient::new(
             client,
             prefetcher_builder,
-            memory_pool,
             runtime,
-            metablock,
-            self.filesystem_config,
+            memory_pool.clone(),
+            self.prefetcher_config,
+            self.uploader_config,
+            self.filesystem_config.read_only,
         );
+        let fs = S3Filesystem::new(data_client, metablock, self.filesystem_config);
 
         let fuse_fs = S3FuseFilesystem::new(fs, self.error_logger);
         let session = FuseSession::new(fuse_fs, self.fuse_session_config)?;

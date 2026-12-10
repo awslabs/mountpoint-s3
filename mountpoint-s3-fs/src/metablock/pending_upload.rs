@@ -1,6 +1,6 @@
-use mountpoint_s3_client::ObjectClient;
 use std::pin::Pin;
 
+use crate::data_client::DataClient;
 use crate::fs::{FileHandle, FileHandleState};
 use crate::sync::{Arc, AsyncMutex};
 
@@ -37,14 +37,11 @@ impl std::fmt::Debug for PendingUploadHookState {
 }
 
 impl PendingUploadHook {
-    pub(crate) fn new<Client>(
+    pub(crate) fn new<Data: DataClient>(
         metablock: Arc<dyn Metablock>,
-        handle: Arc<FileHandle<Client>>,
+        handle: Arc<FileHandle<Data>>,
         fh: fuser::FileHandle,
-    ) -> Self
-    where
-        Client: ObjectClient + Clone + Send + Sync + 'static,
-    {
+    ) -> Self {
         let ino = handle.ino;
         let location = handle.location.clone();
 

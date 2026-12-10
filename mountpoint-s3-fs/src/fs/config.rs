@@ -3,17 +3,14 @@ use std::time::Duration;
 use mountpoint_s3_client::types::ChecksumAlgorithm;
 use nix::unistd::{getgid, getuid};
 
-use crate::content_type::ContentTypeDetection;
 use crate::metablock::WriteMode;
-use crate::prefetch::PrefetcherConfig;
 use crate::s3::S3Personality;
-use crate::upload::MAX_S3_MULTIPART_UPLOAD_PARTS;
 
-use super::{ServerSideEncryption, TimeToLive};
+use super::TimeToLive;
 
 /// The set of checksum algorithms supported by the upload path. Narrower than
-/// [`ChecksumAlgorithm`] so the FS-config and CLI boundaries can't accept algorithms the upload
-/// path doesn't handle (the `unimplemented!` arm in atomic.rs is then defensive only).
+/// [`ChecksumAlgorithm`] so the uploader's configuration and the CLI can't accept algorithms the
+/// upload path doesn't handle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UploadChecksumAlgorithm {
     Crc32c,
@@ -51,29 +48,14 @@ pub struct S3FilesystemConfig {
     pub allow_rename: bool,
     /// Enable incremental uploads
     pub incremental_upload: bool,
-    /// Storage class to be used for new object uploads
-    pub storage_class: Option<String>,
     /// S3 personality (for different S3 semantics)
     pub s3_personality: S3Personality,
-    /// Server side encryption configuration to be used when creating new S3 object
-    pub server_side_encryption: ServerSideEncryption,
-    /// Algorithm used to compute additional checksums for uploads.
-    /// `None` disables upload checksums.
-    pub upload_checksum_algorithm: Option<UploadChecksumAlgorithm>,
-    /// Prefetcher configuration
-    pub prefetcher_config: PrefetcherConfig,
-    /// Content type inference mode for uploaded objects
-    pub content_type_detection: ContentTypeDetection,
     /// Limits the number of concurrent FUSE requests that the kernel may send. Default is 64.
     /// This option may also be configured by `UNSTABLE_MOUNTPOINT_MAX_BACKGROUND` environment variable,
     /// but the value specified in the config takes priority.
     pub max_background_fuse_requests: Option<u16>,
     /// Whether this mount is read-only.
     pub read_only: bool,
-    /// Atomic uploads have at most this number of parts, so the largest file that an atomic upload
-    /// can write is this number of write parts. The default is S3's limit of 10,000 parts.
-    #[doc(hidden)]
-    pub max_upload_parts: usize,
 }
 
 impl Default for S3FilesystemConfig {
@@ -92,15 +74,9 @@ impl Default for S3FilesystemConfig {
             allow_overwrite: false,
             incremental_upload: false,
             allow_rename: true,
-            storage_class: None,
             s3_personality: S3Personality::default(),
-            server_side_encryption: Default::default(),
-            upload_checksum_algorithm: Some(UploadChecksumAlgorithm::Crc32c),
-            content_type_detection: ContentTypeDetection::Disabled,
-            prefetcher_config: Default::default(),
             max_background_fuse_requests: None,
             read_only: false,
-            max_upload_parts: MAX_S3_MULTIPART_UPLOAD_PARTS,
         }
     }
 }
