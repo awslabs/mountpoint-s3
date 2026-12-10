@@ -1,8 +1,11 @@
-## Unreleased (v0.24.0)
+## Unreleased
+
+## v0.24.0 (December 10, 2026)
 
 ### Breaking changes
 
 * `S3CrtClient::rename_object` and `S3CrtClient::copy_object` now percent-encode the source key. Callers must pass the plain key, as for the destination key: a source key that the caller percent-encoded is encoded twice. Renames and copies of source keys with non-ASCII characters, a newline, a `%` followed by two hexadecimal digits or other special characters used to fail. Some renames renamed another object instead. ([#2077](https://github.com/awslabs/mountpoint-s3/pull/2077))
+* `S3CrtClient` now pins the default credentials provider chain (`S3ClientAuthConfig::Default`) to the first provider that returns credentials. ([#2049](https://github.com/awslabs/mountpoint-s3/pull/2049))
 
 ### Other changes
 

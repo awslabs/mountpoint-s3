@@ -1,12 +1,15 @@
-## Unreleased (v1.25.1)
+## Unreleased
 
+## v1.26.0 (December 10, 2026)
+
+* Mountpoint is now built and packaged on AL2023, but still uses glibc 2.17. The mount-s3.rpm includes a SHA256 digest which is required for certain FIPS enabled operating systems. ([#2045](https://github.com/awslabs/mountpoint-s3/pull/2045))
 * Fix the file state after a failed upload. With `--incremental-upload`, a failed `fsync`, or a failed `close` from another process, left the file unusable: later opens, reads, appends and deletes failed. When an upload deferred by a `close` from another process failed, the next `open` failed too, while the writer's `close` reported success. The `open` now sees the file as it was last uploaded. The writer's `close` reports the error. A failed upload of a file in a new directory no longer makes the directory disappear. ([#2071](https://github.com/awslabs/mountpoint-s3/pull/2071))
 * Renaming or deleting a file whose upload was deferred by a `close` from another process, or renaming another file onto it, now completes the upload first instead of failing. ([#2071](https://github.com/awslabs/mountpoint-s3/pull/2071))
 * Reduce the number of threads and file descriptors Mountpoint uses on instances with more than 192 vCPUs. In our testing, this also lowered Mountpoint's CPU usage while maintaining or slightly improving throughput. ([#2083](https://github.com/awslabs/mountpoint-s3/pull/2083))
-* Mountpoint is now built and packaged on AL2023, but still uses glibc 2.17. The mount-s3.rpm includes a SHA256 digest which is required for certain FIPS enabled operating systems. ([#2045](https://github.com/awslabs/mountpoint-s3/pull/2045))
 * Fix Mountpoint switching to a different AWS credentials source when the one it is using fails. ([#2049](https://github.com/awslabs/mountpoint-s3/pull/2049))
 * Fix the local disk cache (`--cache`) exceeding `--max-cache-size`, or leaving less than 5% of its file system free without `--max-cache-size`, by up to one block per cache write in progress. ([#2041](https://github.com/awslabs/mountpoint-s3/pull/2041))
 * Fix renaming files in directory buckets when the object key of the file, which includes its directories and the `--prefix`, has non-ASCII characters, a newline, a `%` followed by two hexadecimal digits or a space at the start or end. Such renames failed or renamed another file. For example, renaming `a%41b.txt` renamed `aAb.txt` if that file existed. Otherwise the rename failed with "No such file or directory". ([#2077](https://github.com/awslabs/mountpoint-s3/pull/2077))
+* Update the internal S3 client to use the latest release of the AWS Common Runtime (CRT) libraries. ([#2049](https://github.com/awslabs/mountpoint-s3/pull/2049), [#2087](https://github.com/awslabs/mountpoint-s3/pull/2087))
 
 ## v1.25.0 (November 12, 2026)
 
