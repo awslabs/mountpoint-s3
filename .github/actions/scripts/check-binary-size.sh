@@ -1,13 +1,15 @@
 #!/bin/bash
-# Print a Markdown table comparing the stripped size of `mount-s3` in the package of each architecture
-# with the latest release's and, if BASE_REF is set, with the base branch's sizes in the size
-# directory. Then write the package sizes to the size directory. Set the step output `changed` to true
-# if a size differs from the base branch's by at least CHANGE_THRESHOLD_PERCENT.
+# Print the commits compared and a Markdown table comparing the stripped size of `mount-s3` in the
+# package of each architecture with the latest release's and, if BASE_REF is set, with the base branch's
+# sizes in the size directory. Then write the package sizes to the size directory. Set the step output
+# `changed` to true if a size differs from the base branch's by at least CHANGE_THRESHOLD_PERCENT.
 #
 # Usage: check-binary-size.sh <packages dir> <releases dir> <size dir>
 #
 # For each architecture, <packages dir>/packages-<arch>/ has the package archive,
 # <releases dir>/<arch>.tar.gz is the latest release's archive and <size dir>/<arch> has a size in bytes.
+# COMMIT is the commit of the packages. BASE_KEY, if set, is the cache key of the base branch's sizes,
+# which ends with their commit.
 set -euo pipefail
 # Also exit on errors inside command substitutions, such as a failed measurement.
 shopt -s inherit_errexit
@@ -22,11 +24,18 @@ trap 'rm -rf "$work_dir"' EXIT
 
 # Print the version and the stripped binary size, in bytes, of the package archive $1.
 measure() {
-  local dir
+  local dir version size
   dir=$(mktemp -d "$work_dir/package.XXXXXX")
   tar -xzf "$1" -C "$dir"
   strip -o "$dir/mount-s3.stripped" "$dir/bin/mount-s3"
-  echo "$(cat "$dir/VERSION") $(stat -c %s "$dir/mount-s3.stripped")"
+  version=$(cat "$dir/VERSION")
+  size=$(stat -c %s "$dir/mount-s3.stripped")
+  echo "$version $size"
+}
+
+# Print a Markdown link to commit $1.
+commit_link() {
+  echo "[\`${1:0:7}\`]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$1)"
 }
 
 # Print a size in bytes as MiB.
@@ -56,7 +65,7 @@ for arch in x86_64 aarch64; do
   if [ -n "${BASE_REF:-}" ]; then
     if [ -f "$3/$arch" ]; then
       base_size=$(cat "$3/$arch")
-      if ! [[ "$base_size" =~ ^[0-9]+$ ]]; then
+      if ! [[ "$base_size" =~ ^[1-9][0-9]*$ ]]; then
         echo "Invalid size in $3/$arch" >&2
         exit 1
       fi
@@ -73,7 +82,19 @@ for arch in x86_64 aarch64; do
   echo "$size" > "$3/$arch"
 done
 
+measured="Measured at $(commit_link "$COMMIT")"
+if [ -n "${BASE_KEY:-}" ]; then
+  base_commit=${BASE_KEY##*-}
+  if [[ "$base_commit" =~ ^[0-9a-f]{40}$ ]]; then
+    measured+=", against \`$BASE_REF\` at $(commit_link "$base_commit")"
+  else
+    measured+=", against \`$BASE_REF\` at an unknown commit (invalid cache key)"
+  fi
+fi
+
 echo "## Binary size"
+echo
+echo "$measured."
 echo
 if [ -n "${BASE_REF:-}" ]; then
   echo "| Architecture | This build | \`$BASE_REF\` | Change from \`$BASE_REF\` | $release_version | Change from $release_version |"

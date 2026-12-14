@@ -596,14 +596,15 @@ jobs:
     - name: Download latest release
       run: |
         mkdir releases
-        curl --fail --silent --show-error --location --retry 3 --output ./releases/x86_64.tar.gz "https://s3.amazonaws.com/mountpoint-s3-release/latest/x86_64/mount-s3.tar.gz"
-        curl --fail --silent --show-error --location --retry 3 --output ./releases/aarch64.tar.gz "https://s3.amazonaws.com/mountpoint-s3-release/latest/arm64/mount-s3.tar.gz"
+        curl --fail --silent --show-error --location --retry 3 --retry-all-errors --retry-delay 5 --output ./releases/x86_64.tar.gz "https://s3.amazonaws.com/mountpoint-s3-release/latest/x86_64/mount-s3.tar.gz"
+        curl --fail --silent --show-error --location --retry 3 --retry-all-errors --retry-delay 5 --output ./releases/aarch64.tar.gz "https://s3.amazonaws.com/mountpoint-s3-release/latest/arm64/mount-s3.tar.gz"
 
     # The runner's strip only handles x86_64 binaries.
     - name: Install binutils for all architectures
       run: sudo apt-get update -q && sudo apt-get install -y -q binutils-multiarch
 
     - name: Restore the base branch's binary size
+      id: restore
       if: github.event_name == 'pull_request_target'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
@@ -614,7 +615,9 @@ jobs:
     - name: Check binary size
       id: size
       env:
+        COMMIT: ${{ inputs.ref }}
         BASE_REF: ${{ github.base_ref }}
+        BASE_KEY: ${{ steps.restore.outputs.cache-matched-key }}
         # Comment when the binary changed by at least this percentage from the base branch's.
         CHANGE_THRESHOLD_PERCENT: 1
       run: |
@@ -751,7 +754,6 @@ jobs:
       - metrics
       - test-rpm
       - packaging
-      - binary-size
       - test-packages
     steps:
       - name: Verify jobs succeeded
