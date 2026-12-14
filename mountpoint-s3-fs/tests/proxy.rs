@@ -3,6 +3,7 @@
 
 mod common;
 
+use mountpoint_s3_client::ObjectClient;
 use mountpoint_s3_client::config::AddressingStyle;
 use mountpoint_s3_client::user_agent::UserAgent;
 use mountpoint_s3_fs::MetadataClient;
@@ -20,9 +21,9 @@ const BUCKET: &str = "amzn-s3-demo-bucket";
 
 /// Set `HTTP_PROXY` to a local proxy and `NO_PROXY` to `no_proxy`, with no other proxy variable.
 /// Then create a mount's clients, without signing, for a local S3 server that answers every request
-/// as S3 answers a listing. The CRT client checks the bucket. The metadata client then sends a
-/// HeadObject request. Return the S3 server's URI, the targets that the proxy recorded and the
-/// methods of the requests that reached the S3 server.
+/// as S3 answers a listing. The metadata client checks the bucket and sends a HeadObject request.
+/// The CRT client then lists the bucket with a delimiter. Return the S3 server's URI, the targets
+/// that the proxy recorded and the methods of the requests that reached the S3 server.
 ///
 /// Only call it in a forked test process, in which no other thread is running yet.
 fn send_s3_requests(no_proxy: Option<&str>) -> (String, Vec<String>, Vec<String>) {
@@ -74,6 +75,9 @@ fn send_s3_requests(no_proxy: Option<&str>) -> (String, Vec<String>, Vec<String>
             .expect("the clients should be created");
         // The server's response isn't a valid HeadObject response: only the request matters.
         let _ = clients.metadata_client.head_object(BUCKET, "key").await;
+        ObjectClient::list_objects(&clients.client, BUCKET, None, "/", 1, "")
+            .await
+            .expect("the listing should succeed");
 
         let methods = server
             .received_requests()
@@ -92,10 +96,14 @@ rusty_fork_test! {
     #[test]
     fn s3_requests_go_through_the_proxy() {
         let (origin, targets, methods) = send_s3_requests(None);
+        // The proxy records the first request of each connection: the bucket check, on the metadata
+        // client's connection, and the CRT client's listing.
         assert_eq!(targets.len(), 2, "{targets:?}");
-        assert!(targets[0].starts_with(&format!("GET {origin}/{BUCKET}")), "{targets:?}");
-        assert!(targets[1].starts_with(&format!("HEAD {origin}/{BUCKET}/key")), "{targets:?}");
-        assert_eq!(methods, ["GET", "HEAD"]);
+        let check = format!("GET {origin}/{BUCKET}/?list-type=2&delimiter=&max-keys=0");
+        assert!(targets[0].starts_with(&check), "{targets:?}");
+        let listing = format!("GET {origin}/{BUCKET}/?list-type=2&delimiter=%2F");
+        assert!(targets[1].starts_with(&listing), "{targets:?}");
+        assert_eq!(methods, ["GET", "HEAD", "GET"]);
     }
 
     /// The CRT client and the metadata client send their requests directly to a host in
@@ -104,6 +112,6 @@ rusty_fork_test! {
     fn s3_requests_skip_the_proxy_for_a_host_in_no_proxy() {
         let (_, targets, methods) = send_s3_requests(Some("127.0.0.1"));
         assert!(targets.is_empty(), "{targets:?}");
-        assert_eq!(methods, ["GET", "HEAD"]);
+        assert_eq!(methods, ["GET", "HEAD", "GET"]);
     }
 }

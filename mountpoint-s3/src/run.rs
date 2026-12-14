@@ -13,6 +13,7 @@ use mountpoint_s3_fs::logging::init_logging;
 use mountpoint_s3_fs::memory::{CandidateSize, PagedPool};
 use mountpoint_s3_fs::metrics::{MetricsConfig, MetricsSinkHandle};
 use mountpoint_s3_fs::s3::config::{ClientConfig, S3Clients};
+use mountpoint_s3_fs::s3::sdk_client;
 use mountpoint_s3_fs::s3::sdk_metadata_client::SdkMetadataClient;
 use mountpoint_s3_fs::s3::{S3Path, S3Personality};
 use mountpoint_s3_fs::{MetadataClient, MountpointConfig, Runtime, Superblock, SuperblockConfig, metrics};
@@ -233,6 +234,9 @@ fn mount(
     tokio_handle: Handle,
     progress: Option<&MountProgressReporter>,
 ) -> anyhow::Result<FuseSession> {
+    // Start the seeding first, so that it runs alongside the rest of the startup.
+    sdk_client::seed_random_generator();
+
     tracing::info!("mount-s3 {}", build_info::FULL_VERSION);
     tracing::debug!("{:?}", args);
 

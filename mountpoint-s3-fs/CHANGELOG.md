@@ -27,12 +27,15 @@
 * `ErrorMetadata` and the event log's `Event` have fields for the request id (`s3_request_id`) and extended request id (`s3_extended_request_id`) of the failed S3 request. Only the errors of `SdkMetadataClient` set them.
 
 * `ClientConfig::create_clients` fails if its `tokio::runtime::Handle` belongs to a current-thread runtime.
+* `ClientConfig::create_clients` checks the bucket at the given `S3Path` with the metadata client rather than the CRT client. Add `SdkMetadataClient::check_bucket`, which sends that check's ListObjectsV2 request. Add `BucketCheckError`, whose `IncorrectRegion` variant has the bucket's region from the response. Add `SdkClientConfig::endpoint_config`, which replaces the endpoint configuration given to `SdkClientConfig::new`.
 
 * `SdkClientConfig::tls_config` sets a CA bundle that replaces the default trust store of the client built by `build_sdk_client`. `ClientConfig::create_clients` gives the metadata client the CA bundle of `ClientConfig::tls_config`. `SdkClientError::CaBundle` and `SdkCredentialsError::CaBundle` report a CA bundle that can't be loaded, with a `CaBundleError`.
 
 * `SdkClientConfig::network_interface_names` binds the connections of the client built by `build_sdk_client` to network interfaces, on Linux. With several interfaces, the client sends each request attempt through the next one, in turn. `ClientConfig::create_clients` gives the metadata client the interfaces of `ClientConfig::bind`. On other platforms, `build_sdk_client` fails with `SdkClientError::NetworkInterfacesNotSupported` when interfaces are set. An interface that doesn't exist fails `build_sdk_client` with `SdkClientError::NetworkInterfaceNotFound`.
 
 * `SdkMetadataClient::max_requests_in_flight` limits the number of requests that the client sends at once. The others wait in the order they arrive. A request holds its place until it completes, across its retries. `ClientConfig::create_clients` gives the metadata client a limit of one request per 0.4 Gbps of `ClientConfig::throughput_target`, rounded up, from 10 to 10,000.
+
+* Add `s3::sdk_client::seed_random_generator`, which starts a background thread that seeds the random number generator of aws-lc, the cryptography library of the clients built by `build_sdk_client`. Called early at startup, it saves the first TLS handshake of these clients the time that aws-lc takes to seed its generator.
 
 ## v0.12.0 (November 12, 2026)
 

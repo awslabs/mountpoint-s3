@@ -3,13 +3,13 @@ use std::fmt::Display;
 use std::num::NonZeroUsize;
 
 use anyhow::Context as _;
+use futures::future::BoxFuture;
 use humansize::{BINARY, format_size};
+use mountpoint_s3_client::S3CrtClient;
 use mountpoint_s3_client::config::{
     AddressingStyle, Allocator, EndpointConfig, S3ClientAuthConfig, S3ClientConfig, TlsConfig, Uri,
 };
-use mountpoint_s3_client::error::ObjectClientError;
 use mountpoint_s3_client::user_agent::UserAgent;
-use mountpoint_s3_client::{ObjectClient, S3CrtClient, S3RequestError};
 use tracing::warn;
 
 use crate::memory::{PagedPool, data_buffer_budget_for};
@@ -18,7 +18,7 @@ use tokio::runtime::{Handle, RuntimeFlavor};
 use super::S3Path;
 use super::credentials::{SdkCredentialsChain, SdkCredentialsConfig, SharedCredentials};
 use super::sdk_client::{SdkClientAuth, SdkClientConfig, build_sdk_client};
-use super::sdk_metadata_client::SdkMetadataClient;
+use super::sdk_metadata_client::{BucketCheckError, SdkMetadataClient};
 
 /// Configuration for the S3 Client to use in Mountpoint.
 #[derive(Debug)]
@@ -236,7 +236,9 @@ impl ClientConfig {
     /// metadata client's requests. Its runtime must be multi-thread, with the I/O and time drivers
     /// enabled. The caller keeps it running for as long as the clients exist. With
     /// `validate_on_s3_path`, it loads the credentials and checks the bucket before it returns;
-    /// without it, the credentials are first fetched for the clients' first request.
+    /// without it, the credentials are first fetched for the clients' first request. If S3 answers
+    /// the check with the bucket's region and the region isn't user-specified, both clients use the
+    /// bucket's region. A second redirect fails the check.
     ///
     /// Creating the clients fails if `tokio_handle` belongs to a current-thread runtime. The file
     /// system polls the metadata client's requests on the FUSE worker threads. The CRT client
@@ -249,97 +251,154 @@ impl ClientConfig {
         validate_on_s3_path: Option<&S3Path>,
         tokio_handle: Handle,
     ) -> anyhow::Result<S3Clients> {
-        anyhow::ensure!(
-            tokio_handle.runtime_flavor() != RuntimeFlavor::CurrentThread,
-            "the S3 clients need a multi-thread Tokio runtime: the given handle belongs to a current-thread runtime"
-        );
-        let credentials = self.sdk_credentials(tokio_handle.clone()).await?;
-        let (auth_config, sdk_auth) = match &credentials {
-            // `Default` and `Profile` select the SDK credentials chain: both clients sign with its
-            // credentials, from one cache.
-            Some(credentials) => (
-                credentials.auth_config(),
-                SdkClientAuth::SharedCredentials(credentials.clone()),
-            ),
-            // `NoSigning` (`--no-sign-request`): neither client signs its requests.
-            None => (S3ClientAuthConfig::NoSigning, SdkClientAuth::NoSigning),
-        };
-        let max_attempts = max_attempts()?;
-        let retry_quota = !disable_retry_quota();
-        let mut client_config = S3ClientConfig::new()
-            .auth_config(auth_config)
-            .throughput_target_gbps(self.throughput_target.value())
-            .read_part_size(self.part_config.read_size_bytes)
-            .write_part_size(self.part_config.write_size_bytes)
-            .read_backpressure(true)
-            .initial_read_window(self.part_config.read_size_bytes)
-            .user_agent(self.user_agent)
-            .memory_pool(memory_pool);
-        if let Some(interfaces) = &self.bind {
-            client_config = client_config.network_interface_names(interfaces.clone());
-        }
-        if self.requester_pays {
-            client_config = client_config.request_payer("requester");
-        }
-        if let Some(owner) = &self.expected_bucket_owner {
-            client_config = client_config.bucket_owner(owner);
-        }
-        if let Some(tls_config) = &self.tls_config {
-            client_config = client_config.tls_config(tls_config.clone());
-        }
-        client_config = client_config.max_attempts(max_attempts).retry_quota(retry_quota);
+        self.create_clients_boxed(memory_pool, validate_on_s3_path, tokio_handle)
+            .await
+    }
 
-        const ENV_VAR_KEY_CRT_ELG_THREADS: &str = "UNSTABLE_CRT_EVENTLOOP_THREADS";
-        if let Some(crt_elg_threads) = std::env::var_os(ENV_VAR_KEY_CRT_ELG_THREADS) {
-            let crt_elg_threads = crt_elg_threads.to_string_lossy().parse::<u16>().unwrap_or_else(|_| {
-                panic!(
-                    "Invalid value for environment variable {ENV_VAR_KEY_CRT_ELG_THREADS}. Must be positive integer."
-                )
-            });
-            client_config = client_config.event_loop_threads(crt_elg_threads);
-        }
+    fn create_clients_boxed<'a>(
+        self,
+        memory_pool: PagedPool,
+        validate_on_s3_path: Option<&'a S3Path>,
+        tokio_handle: Handle,
+    ) -> BoxFuture<'a, anyhow::Result<S3Clients>> {
+        // Boxed, so that the crates that await `create_clients`, such as the `mount-s3` binary,
+        // don't compile their own copy of the SDK's request code.
+        Box::pin(async move {
+            anyhow::ensure!(
+                tokio_handle.runtime_flavor() != RuntimeFlavor::CurrentThread,
+                "the S3 clients need a multi-thread Tokio runtime: the given handle belongs to a current-thread runtime"
+            );
+            let credentials = self.sdk_credentials(tokio_handle.clone()).await?;
+            let (auth_config, sdk_auth) = match &credentials {
+                // `Default` and `Profile` select the SDK credentials chain: both clients sign with its
+                // credentials, from one cache.
+                Some(credentials) => (
+                    credentials.auth_config(),
+                    SdkClientAuth::SharedCredentials(credentials.clone()),
+                ),
+                // `NoSigning` (`--no-sign-request`): neither client signs its requests.
+                None => (S3ClientAuthConfig::NoSigning, SdkClientAuth::NoSigning),
+            };
+            let max_attempts = max_attempts()?;
+            let retry_quota = !disable_retry_quota();
 
-        let mut endpoint_config = EndpointConfig::new(self.region.as_str())
-            .addressing_style(self.addressing_style)
-            .use_accelerate(self.transfer_acceleration)
-            .use_dual_stack(self.dual_stack);
+            let mut endpoint_config = EndpointConfig::new(self.region.as_str())
+                .addressing_style(self.addressing_style)
+                .use_accelerate(self.transfer_acceleration)
+                .use_dual_stack(self.dual_stack);
 
-        if let Some(uri) = self.endpoint_url {
-            if !self.region.user_specified {
-                tracing::warn!(
-                    "endpoint specified but region unspecified. using {} as the signing region.",
-                    self.region
-                );
+            if let Some(uri) = &self.endpoint_url {
+                if !self.region.user_specified {
+                    tracing::warn!(
+                        "endpoint specified but region unspecified. using {} as the signing region.",
+                        self.region
+                    );
+                }
+
+                let endpoint_uri =
+                    Uri::new_from_str(&Allocator::default(), uri).context("Failed to parse endpoint URL")?;
+                endpoint_config = endpoint_config.endpoint(endpoint_uri);
             }
 
-            let endpoint_uri = Uri::new_from_str(&Allocator::default(), uri).context("Failed to parse endpoint URL")?;
-            endpoint_config = endpoint_config.endpoint(endpoint_uri);
-        }
-
-        let mut client = S3CrtClient::new(client_config.clone().endpoint_config(endpoint_config.clone()))?;
-
-        if let Some(s3_path) = validate_on_s3_path {
-            if let Some(credentials) = &credentials {
-                // Load the credentials before the bucket check, so that a mount without credentials
-                // fails with the chain's reason: the CRT client only sees that its query failed. The
-                // bucket check signs with the credentials loaded here, from the cache.
-                credentials.load().await?;
+            let mut sdk_client_config = SdkClientConfig::new(endpoint_config.clone(), sdk_auth)
+                .max_attempts(max_attempts)
+                .retry_quota(retry_quota);
+            if let Some(tls_config) = &self.tls_config {
+                sdk_client_config = sdk_client_config.tls_config(tls_config);
             }
-            client = validate_client_for_bucket(client, s3_path, self.region, endpoint_config, client_config).await?;
-        }
+            if let Some(interfaces) = &self.bind {
+                sdk_client_config = sdk_client_config.network_interface_names(interfaces.clone());
+            }
+            let mut metadata_client = self.metadata_client(&sdk_client_config, tokio_handle.clone())?;
 
-        // From the endpoint configuration of the CRT client, which the bucket check may have
-        // moved to the bucket's region.
-        let mut sdk_client_config = SdkClientConfig::new(client.endpoint_config(), sdk_auth)
-            .max_attempts(max_attempts)
-            .retry_quota(retry_quota);
-        if let Some(tls_config) = &self.tls_config {
-            sdk_client_config = sdk_client_config.tls_config(tls_config);
-        }
-        if let Some(interfaces) = self.bind {
-            sdk_client_config = sdk_client_config.network_interface_names(interfaces);
-        }
-        let sdk_client = build_sdk_client(&sdk_client_config).context("Failed to create the S3 metadata client")?;
+            if let Some(s3_path) = validate_on_s3_path {
+                if let Some(credentials) = &credentials {
+                    // Load the credentials before the bucket check, so that a mount without credentials
+                    // fails with "failed to load AWS credentials" and the chain's reason, not with the
+                    // check's request error.
+                    credentials.load().await?;
+                }
+                let check = match metadata_client
+                    .check_bucket(&s3_path.bucket, s3_path.prefix.as_str())
+                    .await
+                {
+                    // A region the user specified is never corrected.
+                    Err(BucketCheckError::IncorrectRegion {
+                        region: bucket_region, ..
+                    }) if !self.region.user_specified => {
+                        warn!(
+                            "bucket {} is in region {}, not {}. redirecting...",
+                            s3_path.bucket, bucket_region, self.region
+                        );
+                        endpoint_config = endpoint_config.region(&bucket_region);
+                        sdk_client_config = sdk_client_config.endpoint_config(endpoint_config.clone());
+                        metadata_client = self.metadata_client(&sdk_client_config, tokio_handle.clone())?;
+                        metadata_client
+                            .check_bucket(&s3_path.bucket, s3_path.prefix.as_str())
+                            .await
+                    }
+                    check => check,
+                };
+                check.with_context(|| {
+                    format!(
+                        "initial ListObjectsV2 failed for bucket {} in region {}",
+                        s3_path.bucket,
+                        endpoint_config.get_region()
+                    )
+                })?;
+            }
+
+            let mut client_config = S3ClientConfig::new()
+                .auth_config(auth_config)
+                .throughput_target_gbps(self.throughput_target.value())
+                .read_part_size(self.part_config.read_size_bytes)
+                .write_part_size(self.part_config.write_size_bytes)
+                .read_backpressure(true)
+                .initial_read_window(self.part_config.read_size_bytes)
+                .user_agent(self.user_agent)
+                .memory_pool(memory_pool);
+            if let Some(interfaces) = &self.bind {
+                client_config = client_config.network_interface_names(interfaces.clone());
+            }
+            if self.requester_pays {
+                client_config = client_config.request_payer("requester");
+            }
+            if let Some(owner) = &self.expected_bucket_owner {
+                client_config = client_config.bucket_owner(owner);
+            }
+            if let Some(tls_config) = &self.tls_config {
+                client_config = client_config.tls_config(tls_config.clone());
+            }
+            client_config = client_config.max_attempts(max_attempts).retry_quota(retry_quota);
+
+            const ENV_VAR_KEY_CRT_ELG_THREADS: &str = "UNSTABLE_CRT_EVENTLOOP_THREADS";
+            if let Some(crt_elg_threads) = std::env::var_os(ENV_VAR_KEY_CRT_ELG_THREADS) {
+                let crt_elg_threads = crt_elg_threads.to_string_lossy().parse::<u16>().unwrap_or_else(|_| {
+                    panic!(
+                        "Invalid value for environment variable {ENV_VAR_KEY_CRT_ELG_THREADS}. Must be positive integer."
+                    )
+                });
+                client_config = client_config.event_loop_threads(crt_elg_threads);
+            }
+
+            // The CRT client resolves its endpoints from the configuration that the bucket check
+            // settled, as the metadata client does.
+            let client = S3CrtClient::new(client_config.endpoint_config(endpoint_config))?;
+            Ok(S3Clients {
+                client,
+                metadata_client,
+            })
+        })
+    }
+
+    /// The metadata client for `sdk_client_config`, with the requester-pays and expected-bucket-owner
+    /// settings of this configuration.
+    fn metadata_client(
+        &self,
+        sdk_client_config: &SdkClientConfig,
+        tokio_handle: Handle,
+    ) -> anyhow::Result<SdkMetadataClient> {
+        let sdk_client = build_sdk_client(sdk_client_config).context("Failed to create the S3 metadata client")?;
         let mut metadata_client = SdkMetadataClient::new(sdk_client, tokio_handle)
             .max_requests_in_flight(requests_in_flight_for_throughput(self.throughput_target.value()));
         if self.requester_pays {
@@ -348,10 +407,7 @@ impl ClientConfig {
         if let Some(owner) = &self.expected_bucket_owner {
             metadata_client = metadata_client.bucket_owner(owner);
         }
-        Ok(S3Clients {
-            client,
-            metadata_client,
-        })
+        Ok(metadata_client)
     }
 
     /// The shared credentials over the SDK chain for the configured authentication, or `None` for
@@ -402,49 +458,6 @@ fn disable_retry_quota() -> bool {
     disable
 }
 
-/// Validate a client by sending a ListObjectsV2 request to the given bucket/prefix. If the region was not
-/// explicitly provided by the user, attempt to infer it by first sending a ListObjectsV2 to the default region.
-///
-/// This also has the nice side effect of triggering the CRT's DNS resolver to start pooling
-/// responses, which means we don't have to wait for the first file read to start the rampup period.
-async fn validate_client_for_bucket(
-    client: S3CrtClient,
-    s3_path: &S3Path,
-    region: Region,
-    endpoint_config: EndpointConfig,
-    client_config: S3ClientConfig,
-) -> anyhow::Result<S3CrtClient> {
-    let list_request = client.list_objects(&s3_path.bucket, None, "", 0, s3_path.prefix.as_str());
-    match list_request.await {
-        Ok(_) => Ok(client),
-        // Don't try to automatically correct the region if it was manually specified incorrectly
-        Err(ObjectClientError::ClientError(S3RequestError::IncorrectRegion(correct_region, _)))
-            if !region.user_specified =>
-        {
-            tracing::warn!(
-                "bucket {} is in region {}, not {}. redirecting...",
-                s3_path.bucket,
-                correct_region,
-                region
-            );
-            let new_client = S3CrtClient::new(client_config.endpoint_config(endpoint_config.region(&correct_region)))?;
-            let list_request = new_client.list_objects(&s3_path.bucket, None, "", 0, s3_path.prefix.as_str());
-            list_request.await.map(|_| new_client).with_context(|| {
-                format!(
-                    "initial ListObjectsV2 failed for bucket {} in region {}",
-                    s3_path.bucket, correct_region
-                )
-            })
-        }
-        Err(e) => Err(e).with_context(|| {
-            format!(
-                "initial ListObjectsV2 failed for bucket {} in region {}",
-                s3_path.bucket, region
-            )
-        }),
-    }
-}
-
 /// The number of requests to send at once for a throughput target of `throughput_target_gbps`:
 /// one per 0.4 Gbps, rounded up, from 10 to 10,000. The CRT client sizes its connections the same
 /// way for a positive target (`aws_s3_client_new` and `s_get_ideal_connection_number_from_throughput`
@@ -463,6 +476,7 @@ mod tests {
     use crate::memory::{CandidateSize, PagedPool};
     use crate::s3::{Bucket, Prefix};
     use crate::superblock::MetadataClient as _;
+    use mountpoint_s3_client::ObjectClient;
     use tokio::runtime::{Builder, Runtime};
 
     #[test_case(1.0 => 10; "at least 10")]
@@ -661,8 +675,8 @@ mod tests {
             assert!(message.contains("instance metadata is disabled"), "{message}");
         }
 
-        /// The bucket check and the metadata client sign with the credentials loaded before the
-        /// check, from the one cache. The metadata client sends the request settings.
+        /// Both clients sign with the credentials loaded before the bucket check, from the one
+        /// cache. They send the request settings.
         #[test]
         fn clients_sign_with_the_loaded_credentials() {
             let dir = tempfile::tempdir().unwrap();
@@ -703,11 +717,15 @@ mod tests {
                 .unwrap();
             // The server's response isn't a valid HeadObject response: only the request matters.
             let _ = tokio_runtime.block_on(clients.metadata_client.head_object(test_s3_path().bucket.as_str(), "key"));
+            tokio_runtime
+                .block_on(ObjectClient::list_objects(&clients.client, test_s3_path().bucket.as_str(), None, "/", 1, ""))
+                .unwrap();
 
-            // One fetch, at the load before the bucket check, which signs both requests.
+            // The credential process ran once, for the load before the bucket check. All the
+            // requests are signed with the credentials of that load.
             assert_eq!(std::fs::read_to_string(&runs).unwrap().lines().count(), 1);
             let requests = tokio_runtime.block_on(server.received_requests()).unwrap();
-            assert_eq!(requests.len(), 2, "{requests:?}");
+            assert_eq!(requests.len(), 3, "{requests:?}");
             for request in &requests {
                 let header = |name| request.headers.get(name).map(|value| value.to_str().unwrap());
                 let authorization = header("authorization").unwrap();

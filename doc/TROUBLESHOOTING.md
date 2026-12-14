@@ -203,9 +203,12 @@ Error: Failed to create S3 client
 
 Caused by:
     0: initial ListObjectsV2 failed for bucket my-bucket in region us-east-1
-    1: Client error
-    2: Unknown CRT error
-    3: CRT error 1059: aws-c-io: AWS_IO_DNS_INVALID_NAME, Host name was invalid for dns resolution.
+    1: ListObjectsV2 request failed
+    2: dispatch failure
+    3: io error
+    4: client error (Connect)
+    5: dns error
+    6: failed to lookup address information: Name or service not known
 Error: Failed to create mount process
 ```
 
