@@ -1,117 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796905364364,
+  "lastUpdate": 1797247663523,
   "repoUrl": "https://github.com/awslabs/mountpoint-s3",
   "entries": {
     "Cache Throughput Benchmark - Peak Memory Usage (S3 Standard)": [
-      {
-        "commit": {
-          "author": {
-            "email": "prikaru@amazon.com",
-            "name": "Priyankakarumuru1",
-            "username": "Priyankakarumuru1"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": false,
-          "id": "2b391202bb2ac04812e5c606d7c8ee61e0cb21a9",
-          "message": "Update PyTorch example for Amazon Linux 2023 (#2037)\n\nAmazon Linux 2 is no longer supported, so this updates the PyTorch\nexample to use Amazon Linux 2023.\n\n- Use the Amazon Linux 2023 PyTorch Deep Learning AMI.\n- Pin PyTorch library versions that still work with the example.\n- Install the example's dependencies in a separate virtual environment,\nso the AMI's own PyTorch isn't changed.\n- Install Mountpoint with `dnf`.\n- Note that the existing results came from an older setup.\n\nTesting: ran the full example on a GPU instance with the Amazon Linux\n2023 PyTorch Deep Learning AMI. Training completed successfully.\n\n### Does this change impact existing behavior?\n\nNo. This only changes the example's README and requirements.txt.\nMountpoint itself is unchanged.\n\n### Does this change need a changelog entry? Does it require a version\nchange?\n\nNo. It's a documentation change to an example and doesn't affect any\ncrate.\n\n---\n\nBy submitting this pull request, I confirm that my contribution is made\nunder the terms of the Apache 2.0 license and I agree to the terms of\nthe [Developer Certificate of Origin\n(DCO)](https://developercertificate.org/).\n\nSigned-off-by: Priyankakarumuru1 <prikaru@amazon.com>",
-          "timestamp": "2026-11-12T16:44:49Z",
-          "tree_id": "3d2b4e79198d65c61037b7fc39a49e4886a8e2d2",
-          "url": "https://github.com/awslabs/mountpoint-s3/commit/2b391202bb2ac04812e5c606d7c8ee61e0cb21a9"
-        },
-        "date": 1794512399064,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "rand_read_4t_direct",
-            "value": 2395.5234375,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_4t_direct_small",
-            "value": 62.69921875,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_4t",
-            "value": 2402.40625,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_4t_small",
-            "value": 61.84375,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_direct",
-            "value": 2394.9296875,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_direct_small",
-            "value": 46.96484375,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read",
-            "value": 2172.02734375,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_small",
-            "value": 46.671875,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_4t_direct",
-            "value": 2409.0078125,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_4t_direct_small",
-            "value": 57.44140625,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_4t",
-            "value": 2397.1953125,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_4t_small",
-            "value": 67.46484375,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_direct",
-            "value": 2399.94921875,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_direct_small",
-            "value": 43.2421875,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read",
-            "value": 2419.3203125,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_skip_17m",
-            "value": 2403.70703125,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_small",
-            "value": 44.609375,
-            "unit": "MiB"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3269,6 +3160,115 @@ window.BENCHMARK_DATA = {
           {
             "name": "seq_read_small",
             "value": 41.23828125,
+            "unit": "MiB"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "5381483+muddyfish@users.noreply.github.com",
+            "name": "Simon Beal",
+            "username": "muddyfish"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b236dab73de2c8bc5a18f21923fd05f0bb7e829e",
+          "message": "Fix the file dates in the DEB package (#2097)\n\nFix file dates in .deb package in relase\n\n### Does this change impact existing behavior?\n\nChanges DEB package to use dates correctly.\n\n### Does this change need a changelog entry? Does it require a version\nchange?\n\nNo.\n\n### Testing\n```\nar p \"mount-s3-1.26.0+unofficial-x86_64.deb\" data.tar.xz | tar tJv --full-time\n\ndrwxr-xr-x 0/0               0 2026-12-11 15:26:45 ./\ndrwxr-xr-x 0/0               0 2026-12-11 15:26:45 ./opt/\ndrwxr-xr-x 0/0               0 2026-12-11 15:26:45 ./opt/aws/\ndrwxr-xr-x 0/0               0 2026-12-11 15:26:45 ./opt/aws/mountpoint-s3/\n-rw-r--r-- 0/0           10142 2026-12-11 15:26:45 ./opt/aws/mountpoint-s3/LICENSE\n-rw-r--r-- 0/0              67 2026-12-11 15:26:45 ./opt/aws/mountpoint-s3/NOTICE\n-rw-r--r-- 0/0          384686 2026-12-11 15:26:45 ./opt/aws/mountpoint-s3/THIRD_PARTY_LICENSES\n-rw-r--r-- 0/0              17 2026-12-11 15:26:45 ./opt/aws/mountpoint-s3/VERSION\ndrwxr-xr-x 0/0               0 2026-12-11 15:26:45 ./opt/aws/mountpoint-s3/bin/\n-rwxr-xr-x 0/0        68049504 2026-12-11 15:26:45 ./opt/aws/mountpoint-s3/bin/mount-s3\ndrwxr-xr-x 0/0               0 2026-12-11 15:26:45 ./usr/\ndrwxr-xr-x 0/0               0 2026-12-11 15:26:45 ./usr/bin/\nlrwxr-xr-x 0/0               0 2026-12-11 15:26:45 ./usr/bin/mount-s3 -> /opt/aws/mountpoint-s3/bin/mount-s3\ndrwxr-xr-x 0/0               0 2026-12-11 15:26:45 ./usr/sbin/\nlrwxr-xr-x 0/0               0 2026-12-11 15:26:45 ./usr/sbin/mount.mount-s3 -> /opt/aws/mountpoint-s3/bin/mount-s3\n```\n\nIn v1.26.0 release:\n```\nar p \"mount-s3-1.26.0-x86_64.deb\" data.tar.xz | tar tJv --full-time\ndrwxr-xr-x 0/0               0 -9223372036854775808 ./\ndrwxr-xr-x 0/0               0 -9223372036854775808 ./opt/\ndrwxr-xr-x 0/0               0 -9223372036854775808 ./opt/aws/\ndrwxr-xr-x 0/0               0 -9223372036854775808 ./opt/aws/mountpoint-s3/\n-rw-r--r-- 0/0           10142 -9223372036854775808 ./opt/aws/mountpoint-s3/LICENSE\n-rw-r--r-- 0/0              67 -9223372036854775808 ./opt/aws/mountpoint-s3/NOTICE\n-rw-r--r-- 0/0          384686 -9223372036854775808 ./opt/aws/mountpoint-s3/THIRD_PARTY_LICENSES\n-rw-r--r-- 0/0               6 -9223372036854775808 ./opt/aws/mountpoint-s3/VERSION\ndrwxr-xr-x 0/0               0 -9223372036854775808 ./opt/aws/mountpoint-s3/bin/\n-rwxr-xr-x 0/0        68049504 -9223372036854775808 ./opt/aws/mountpoint-s3/bin/mount-s3\ndrwxr-xr-x 0/0               0 -9223372036854775808 ./usr/\ndrwxr-xr-x 0/0               0 -9223372036854775808 ./usr/bin/\nlrwxr-xr-x 0/0               0 -9223372036854775808 ./usr/bin/mount-s3 -> /opt/aws/mountpoint-s3/bin/mount-s3\ndrwxr-xr-x 0/0               0 -9223372036854775808 ./usr/sbin/\nlrwxr-xr-x 0/0               0 -9223372036854775808 ./usr/sbin/mount.mount-s3 -> /opt/aws/mountpoint-s3/bin/mount-s3\n```\n\n---\n\nBy submitting this pull request, I confirm that my contribution is made\nunder the terms of the Apache 2.0 license and I agree to the terms of\nthe [Developer Certificate of Origin\n(DCO)](https://developercertificate.org/).\n\nSigned-off-by: Simon Beal <simobeal@amazon.com>",
+          "timestamp": "2026-12-14T09:18:28Z",
+          "tree_id": "69802ebcc957f7f628202671a8487e4f70becfa3",
+          "url": "https://github.com/awslabs/mountpoint-s3/commit/b236dab73de2c8bc5a18f21923fd05f0bb7e829e"
+        },
+        "date": 1797247663441,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "rand_read_4t_direct",
+            "value": 2402.5390625,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_4t_direct_small",
+            "value": 60.04296875,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_4t",
+            "value": 2395.7421875,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_4t_small",
+            "value": 59.078125,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_direct",
+            "value": 2394.46875,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_direct_small",
+            "value": 44.8359375,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read",
+            "value": 2408.515625,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_small",
+            "value": 44.765625,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_4t_direct",
+            "value": 2403.15625,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_4t_direct_small",
+            "value": 55.47265625,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_4t",
+            "value": 2401.15234375,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_4t_small",
+            "value": 65.40625,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_direct",
+            "value": 2404.16796875,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_direct_small",
+            "value": 41.75390625,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read",
+            "value": 2401.48046875,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_skip_17m",
+            "value": 2398.296875,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_small",
+            "value": 42.015625,
             "unit": "MiB"
           }
         ]
