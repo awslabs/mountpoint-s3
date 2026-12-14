@@ -94,5 +94,6 @@ This project has adopted the [Amazon Open Source Code of Conduct](https://aws.gi
 This project is licensed under the Apache-2.0 License. It builds on a number of other awesome projects with open source licenses, primarily:
 * The [fuser](https://github.com/cberner/fuser) bindings for FUSE (MIT license)
 * The [AWS Common Runtime](https://docs.aws.amazon.com/sdkref/latest/guide/common-runtime.html) for interacting with S3 (Apache 2.0 license)
+* The [AWS SDK for Rust](https://github.com/awslabs/aws-sdk-rust) for interacting with S3 and resolving AWS credentials (Apache 2.0 license)
 
 See [deny.toml](deny.toml) for a list of licenses used by our dependencies.
