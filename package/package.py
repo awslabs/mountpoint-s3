@@ -72,7 +72,7 @@ def check_dependencies(args: argparse.Namespace):
     if any(map(lambda ext: ext.endswith("rpm"), args.pkg_extensions)):  # noqa: C417
         deps.append("rpmbuild")
     if any(map(lambda ext: ext.endswith("deb"), args.pkg_extensions)):  # noqa: C417
-        deps.extend(["ar", "xz"])
+        deps.extend(["ar", "xz", "git"])
 
     for dep in deps:
         if shutil.which(dep) is None:
@@ -294,7 +294,22 @@ def build_rpm(metadata: BuildMetadata, package_dir: str, ext: str) -> str:
     return final_rpm_path
 
 
-def build_deb(metadata: BuildMetadata, package_dir: str) -> str:
+def get_commit_time(root_dir: str) -> int:
+    """Return the commit time of HEAD in the repository at `root_dir`, as seconds since the epoch."""
+
+    # The build container runs as root over a checkout owned by another user, which git refuses as
+    # "dubious ownership" unless the directory is marked safe.
+    git_log = ["git", "-c", f"safe.directory={root_dir}", "log", "-1", "--no-show-signature", "--format=%ct"]
+    try:
+        output = run(git_log, cwd=root_dir)
+    except subprocess.CalledProcessError as e:
+        raise Exception(  # noqa: TRY002
+            f"couldn't read the commit time from git in {root_dir}; the DEB build needs a git checkout"
+        ) from e
+    return int(output.decode("ascii").strip())
+
+
+def build_deb(metadata: BuildMetadata, package_dir: str, commit_time: int) -> str:
     """Build a DEB package from the contents of the package directory. Return the path to the final
     DEB package."""
 
@@ -347,7 +362,7 @@ def build_deb(metadata: BuildMetadata, package_dir: str) -> str:
         "--owner=0",
         "--group=0",
         "--numeric-owner",
-        "--mtime=@$(git log -1 --format=%ct)",
+        f"--mtime=@{commit_time}",
         "--mode=u=rwX,go=rX",
     ]
     run(["tar", *tar_flags, "--xz", "-cf", str(deb_buildroot / "data.tar.xz"), "-C", str(deb_package_dir), "."])
@@ -405,7 +420,8 @@ def build(args: argparse.Namespace) -> str:
         if ext.endswith("rpm"):
             artifacts.append(build_rpm(metadata, package_dir, ext))
         elif ext.endswith("deb"):
-            artifacts.append(build_deb(metadata, package_dir))
+            commit_time = get_commit_time(metadata.cargoroot)
+            artifacts.append(build_deb(metadata, package_dir, commit_time))
         elif ext.endswith("tar.gz"):
             artifacts.append(build_package_archive(metadata, package_dir))
         else:
