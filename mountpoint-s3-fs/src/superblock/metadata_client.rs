@@ -5,7 +5,6 @@
 //! parameters, and small result types ([HeadInfo], [ListPage]) holding what the superblock reads.
 //! Each implementation translates its client's types into these:
 //!
-//! * every [ObjectClient] (e.g. `S3CrtClient`), through a blanket implementation;
 //! * [SdkMetadataClient](crate::s3::sdk_metadata_client::SdkMetadataClient), over an S3 client
 //!   from the AWS SDK for Rust;
 //! * [InMemoryMetadata], a synchronous in-memory backend for tests.
@@ -13,13 +12,12 @@
 use std::fmt;
 
 use async_trait::async_trait;
-use mountpoint_s3_client::ObjectClient;
-use mountpoint_s3_client::error::{
-    DeleteObjectError, HeadObjectError, ListObjectsError, ObjectClientError, RenameObjectError,
-};
 use mountpoint_s3_client::error_metadata::ProvideErrorMetadata;
-use mountpoint_s3_client::types::{
-    HeadObjectParams, HeadObjectResult, ListObjectsResult, RenameObjectParams, RestoreStatus,
+use mountpoint_s3_client::types::RestoreStatus;
+#[cfg(any(test, feature = "mock"))]
+use mountpoint_s3_client::{
+    error::{DeleteObjectError, HeadObjectError, ListObjectsError, ObjectClientError, RenameObjectError},
+    types::{HeadObjectParams, HeadObjectResult, ListObjectsResult, RenameObjectParams},
 };
 use time::OffsetDateTime;
 
@@ -164,9 +162,12 @@ impl MetadataError {
     pub fn kind(&self) -> &MetadataErrorKind {
         &self.kind
     }
+}
 
-    /// Classify a HeadObject error from an [ObjectClient].
-    pub fn from_head_object<E>(error: ObjectClientError<HeadObjectError, E>) -> Self
+#[cfg(any(test, feature = "mock"))]
+impl MetadataError {
+    /// Classify a HeadObject error of a [MockBucket](mountpoint_s3_client::mock_client::MockBucket).
+    fn from_head_object<E>(error: ObjectClientError<HeadObjectError, E>) -> Self
     where
         E: std::error::Error + ProvideErrorMetadata + Send + Sync + 'static,
     {
@@ -177,24 +178,24 @@ impl MetadataError {
         Self::new(kind, error)
     }
 
-    /// Classify a ListObjectsV2 error from an [ObjectClient].
-    pub fn from_list_objects<E>(error: ObjectClientError<ListObjectsError, E>) -> Self
+    /// Classify a ListObjectsV2 error of a [MockBucket](mountpoint_s3_client::mock_client::MockBucket).
+    fn from_list_objects<E>(error: ObjectClientError<ListObjectsError, E>) -> Self
     where
         E: std::error::Error + ProvideErrorMetadata + Send + Sync + 'static,
     {
         Self::new(MetadataErrorKind::Other, error)
     }
 
-    /// Classify a DeleteObject error from an [ObjectClient].
-    pub fn from_delete_object<E>(error: ObjectClientError<DeleteObjectError, E>) -> Self
+    /// Classify a DeleteObject error of a [MockBucket](mountpoint_s3_client::mock_client::MockBucket).
+    fn from_delete_object<E>(error: ObjectClientError<DeleteObjectError, E>) -> Self
     where
         E: std::error::Error + ProvideErrorMetadata + Send + Sync + 'static,
     {
         Self::new(MetadataErrorKind::Other, error)
     }
 
-    /// Classify a RenameObject error from an [ObjectClient].
-    pub fn from_rename_object<E>(error: ObjectClientError<RenameObjectError, E>) -> Self
+    /// Classify a RenameObject error of a [MockBucket](mountpoint_s3_client::mock_client::MockBucket).
+    fn from_rename_object<E>(error: ObjectClientError<RenameObjectError, E>) -> Self
     where
         E: std::error::Error + ProvideErrorMetadata + Send + Sync + 'static,
     {
@@ -240,6 +241,7 @@ impl MetadataErrorSource for MetadataError {
     }
 }
 
+#[cfg(any(test, feature = "mock"))]
 impl From<HeadObjectResult> for HeadInfo {
     fn from(result: HeadObjectResult) -> Self {
         Self {
@@ -252,6 +254,7 @@ impl From<HeadObjectResult> for HeadInfo {
     }
 }
 
+#[cfg(any(test, feature = "mock"))]
 impl From<ListObjectsResult> for ListPage {
     fn from(result: ListObjectsResult) -> Self {
         Self {
@@ -273,59 +276,14 @@ impl From<ListObjectsResult> for ListPage {
     }
 }
 
-/// RenameObject parameters for an [ObjectClient] rename that may or may not overwrite.
+/// RenameObject parameters for a [MockBucket](mountpoint_s3_client::mock_client::MockBucket) rename
+/// that may or may not overwrite.
+#[cfg(any(test, feature = "mock"))]
 fn rename_params(overwrite: bool) -> RenameObjectParams {
     if overwrite {
         RenameObjectParams::new()
     } else {
         RenameObjectParams::new().if_none_match(Some("*".to_string()))
-    }
-}
-
-#[async_trait]
-impl<C> MetadataClient for C
-where
-    C: ObjectClient + Send + Sync,
-{
-    async fn head_object(&self, bucket: &str, key: &str) -> Result<HeadInfo, MetadataError> {
-        ObjectClient::head_object(self, bucket, key, &HeadObjectParams::new())
-            .await
-            .map(HeadInfo::from)
-            .map_err(MetadataError::from_head_object)
-    }
-
-    async fn list_objects(
-        &self,
-        bucket: &str,
-        continuation_token: Option<String>,
-        delimiter: &str,
-        max_keys: usize,
-        prefix: &str,
-    ) -> Result<ListPage, MetadataError> {
-        ObjectClient::list_objects(self, bucket, continuation_token.as_deref(), delimiter, max_keys, prefix)
-            .await
-            .map(ListPage::from)
-            .map_err(MetadataError::from_list_objects)
-    }
-
-    async fn delete_object(&self, bucket: &str, key: &str) -> Result<(), MetadataError> {
-        ObjectClient::delete_object(self, bucket, key)
-            .await
-            .map(|_| ())
-            .map_err(MetadataError::from_delete_object)
-    }
-
-    async fn rename_object(
-        &self,
-        bucket: &str,
-        src_key: &str,
-        dst_key: &str,
-        overwrite: bool,
-    ) -> Result<(), MetadataError> {
-        ObjectClient::rename_object(self, bucket, src_key, dst_key, &rename_params(overwrite))
-            .await
-            .map(|_| ())
-            .map_err(MetadataError::from_rename_object)
     }
 }
 
