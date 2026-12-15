@@ -2763,7 +2763,7 @@ dependencies = [
 
 [[package]]
 name = "mountpoint-s3-client"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "async-io",
  "async-lock",
