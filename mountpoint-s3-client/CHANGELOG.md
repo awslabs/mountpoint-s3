@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Other changes
+
+* Add `S3ClientConfig::max_active_connections` to cap the active connections of a client. ([#2105](https://github.com/awslabs/mountpoint-s3/pull/2105))
+
 ## v0.24.0 (December 10, 2026)
 
 ### Breaking changes
