@@ -99,6 +99,18 @@ unsafe impl Send for EventLoopGroup {}
 unsafe impl Sync for EventLoopGroup {}
 
 impl EventLoopGroup {
+    /// Number of loops the CRT would create for a default group on this host.
+    pub fn default_loop_count() -> u16 {
+        // Match aws_event_loop_group_new_static_default using the CRT's view of the host.
+        // SAFETY: This function takes no arguments and has no initialisation requirements.
+        let processors = unsafe { aws_system_info_processor_count() };
+        Self::default_loop_count_for_processors(processors)
+    }
+
+    fn default_loop_count_for_processors(processors: usize) -> u16 {
+        (processors / 2).clamp(1, AWS_EVENT_LOOP_GROUP_STATIC_DEFAULT_MAX_LOOPS as usize) as u16
+    }
+
     /// Create a new default [EventLoopGroup].
     /// max_threads: use None for the CRT default (half the processors, at most 96)
     /// on_shutdown will be called when the event loop group shuts down.
@@ -399,6 +411,14 @@ mod test {
         rx.recv_timeout(RECV_TIMEOUT).unwrap();
     }
 
+    #[test_case::test_case(1, 1)]
+    #[test_case::test_case(5, 2)]
+    #[test_case::test_case(192, 96)]
+    #[test_case::test_case(384, 96)]
+    fn default_loop_count_for_processors(processors: usize, expected: u16) {
+        assert_eq!(EventLoopGroup::default_loop_count_for_processors(processors), expected);
+    }
+
     /// Test [EventLoopGroup::get_loop_count]
     #[test]
     fn test_event_loop_group_get_loop_count() {
@@ -407,6 +427,10 @@ mod test {
         let el_group = EventLoopGroup::new_default(&allocator, None, || {}).unwrap();
 
         assert!(el_group.get_loop_count() > 0);
+        assert_eq!(
+            el_group.get_loop_count(),
+            usize::from(EventLoopGroup::default_loop_count())
+        );
     }
 
     /// Test the EventLoopTimer with some simple timers.
