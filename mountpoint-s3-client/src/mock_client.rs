@@ -202,7 +202,7 @@ pub struct MockClient {
 
 /// In-memory model of an S3 bucket: objects, in-progress uploads, and per-operation request
 /// counts, with S3 semantics for the operations it serves directly (HeadObject, ListObjectsV2,
-/// DeleteObject, RenameObject).
+/// PutObject, DeleteObject, RenameObject).
 ///
 /// Operations complete synchronously and deterministically, which makes the bucket suitable as a
 /// backend for in-memory fakes used with deterministic schedulers (shuttle).
@@ -537,13 +537,27 @@ impl MockBucket {
         }
     }
 
-    /// Mock implementation of PutObject.
-    fn mock_put_object<'a>(
+    /// The object at `key`, if any.
+    pub fn object(&self, key: &str) -> Option<MockObject> {
+        self.objects.read().unwrap().get(key).cloned()
+    }
+
+    /// Serve a PutObject request with the whole object in `contents` against this bucket. With
+    /// `write_offset_bytes` set, the request appends to the object, as in S3 Express One Zone.
+    pub fn put_object<'a>(
         &self,
+        bucket: &str,
         key: &str,
         params: &PutObjectSingleParams,
         contents: impl AsRef<[u8]> + Send + 'a,
     ) -> ObjectClientResult<PutObjectResult, PutObjectError, MockClientError> {
+        trace!(bucket, key, "PutObject");
+        self.inc_op_count(Operation::PutObjectSingle);
+
+        if bucket != self.name {
+            return Err(ObjectClientError::ServiceError(PutObjectError::NoSuchBucket));
+        }
+
         if let Some(offset) = params.write_offset_bytes {
             // Handle as an Append request.
             return self.append_object(key, offset, params, contents);
@@ -1371,14 +1385,7 @@ impl ObjectClient for MockClient {
         params: &PutObjectSingleParams,
         contents: impl AsRef<[u8]> + Send + 'static,
     ) -> ObjectClientResult<PutObjectResult, PutObjectError, Self::ClientError> {
-        trace!(bucket, key, "PutObject");
-        self.bucket.inc_op_count(Operation::PutObjectSingle);
-
-        if bucket != self.bucket.name {
-            return Err(ObjectClientError::ServiceError(PutObjectError::NoSuchBucket));
-        }
-
-        self.bucket.mock_put_object(key, params, contents)
+        self.bucket.put_object(bucket, key, params, contents)
     }
 
     async fn get_object_attributes(
