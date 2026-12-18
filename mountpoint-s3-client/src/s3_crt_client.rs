@@ -1,7 +1,7 @@
 use std::cmp;
 use std::ffi::{OsStr, OsString};
 use std::future::Future;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::ops::Range;
 use std::ops::{Deref, DerefMut};
 use std::os::unix::prelude::OsStrExt;
@@ -101,6 +101,7 @@ macro_rules! event {
 pub struct S3ClientConfig {
     auth_config: S3ClientAuthConfig,
     throughput_target_gbps: f64,
+    max_active_connections: Option<NonZeroU32>,
     memory_limit_in_bytes: u64,
     read_part_size: usize,
     write_part_size: usize,
@@ -125,6 +126,7 @@ impl Default for S3ClientConfig {
         Self {
             auth_config: Default::default(),
             throughput_target_gbps: 10.0,
+            max_active_connections: None,
             memory_limit_in_bytes: 0,
             read_part_size: DEFAULT_PART_SIZE,
             write_part_size: DEFAULT_PART_SIZE,
@@ -183,6 +185,15 @@ impl S3ClientConfig {
     #[must_use = "S3ClientConfig follows a builder pattern"]
     pub fn throughput_target_gbps(mut self, throughput_target_gbps: f64) -> Self {
         self.throughput_target_gbps = throughput_target_gbps;
+        self
+    }
+
+    /// Cap the number of active connections shared by this client's requests.
+    /// By default the CRT derives the limit from the throughput target. A cap can
+    /// lower that limit, but cannot raise it.
+    #[must_use = "S3ClientConfig follows a builder pattern"]
+    pub fn max_active_connections(mut self, limit: NonZeroU32) -> Self {
+        self.max_active_connections = Some(limit);
         self
     }
 
@@ -593,6 +604,9 @@ impl S3CrtClientInner {
         });
 
         client_config.throughput_target_gbps(config.throughput_target_gbps);
+        if let Some(limit) = config.max_active_connections {
+            client_config.max_active_connections_override(limit.get());
+        }
         client_config.memory_limit_in_bytes(config.memory_limit_in_bytes);
 
         if let Some(wrapper) = config.buffer_pool_factory {
@@ -1752,6 +1766,43 @@ mod tests {
 
     use super::*;
     use test_case::test_case;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[tokio::test]
+    async fn concurrent_requests_share_one_connection_when_capped_at_one() {
+        #[derive(Debug, Default)]
+        struct Connections(Mutex<Vec<usize>>);
+
+        impl OnTelemetry for Connections {
+            fn on_telemetry(&self, metrics: &RequestMetrics) {
+                if let Some(id) = metrics.connection_id() {
+                    self.0.lock().unwrap().push(id);
+                }
+            }
+        }
+
+        let server = MockServer::start().await;
+        Mock::given(wiremock::matchers::method("HEAD"))
+            .respond_with(ResponseTemplate::new(404))
+            .expect(4)
+            .mount(&server)
+            .await;
+        let endpoint = Uri::new_from_str(&Allocator::default(), server.uri()).unwrap();
+        let connections = Arc::new(Connections::default());
+        let config = S3ClientConfig::new()
+            .auth_config(S3ClientAuthConfig::NoSigning)
+            .endpoint_config(EndpointConfig::new("us-east-1").endpoint(endpoint))
+            .telemetry_callback(connections.clone())
+            .max_active_connections(NonZeroU32::MIN);
+        let client = S3CrtClient::new(config).unwrap();
+        let params = HeadObjectParams::new();
+        let requests = (0..4).map(|_| client.head_object("test-bucket", "key", &params));
+        futures::future::join_all(requests).await;
+
+        let ids = connections.0.lock().unwrap();
+        assert_eq!(ids.len(), 4);
+        assert!(ids.iter().all(|id| *id == ids[0]));
+    }
 
     /// Test explicit validation in [Client::new]
     fn client_new_fails_with_invalid_part_size(part_size: usize) {
