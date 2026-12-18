@@ -6,6 +6,7 @@ on:
 permissions:
   id-token: write
   contents: read
+  pull-requests: write # for the binary size comment of integration.yml
 
 jobs:
   integration:
