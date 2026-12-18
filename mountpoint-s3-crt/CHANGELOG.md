@@ -1,5 +1,7 @@
 ## Unreleased
 
+* Expose the default number of event loops on the host through `EventLoopGroup::default_loop_count`.
+
 ## v0.18.0 (December 10, 2026)
 
 * `EventLoopGroup::new_default` now caps the default number of event loops at 96 (half the host's processors, at most 96) when `max_threads` is `None` or `Some(0)`. ([#2083](https://github.com/awslabs/mountpoint-s3/pull/2083))

@@ -1,11 +1,11 @@
 use std::env;
 use std::fmt::Display;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU16, NonZeroUsize};
 
 use anyhow::Context as _;
 use humansize::{BINARY, format_size};
 use mountpoint_s3_client::config::{
-    AddressingStyle, Allocator, EndpointConfig, S3ClientAuthConfig, S3ClientConfig, TlsConfig, Uri,
+    AddressingStyle, Allocator, EndpointConfig, EventLoopGroup, S3ClientAuthConfig, S3ClientConfig, TlsConfig, Uri,
 };
 use mountpoint_s3_client::error::ObjectClientError;
 use mountpoint_s3_client::user_agent::UserAgent;
@@ -45,6 +45,9 @@ pub struct ClientConfig {
 
     /// Target throughput in Gbps
     pub throughput_target: TargetThroughputSetting,
+
+    /// Optional upper bound on the default number of S3 client event loop threads.
+    pub max_event_loop_threads: Option<NonZeroU16>,
 
     /// One or more network interfaces to use when accessing S3
     pub bind: Option<Vec<String>>,
@@ -237,14 +240,8 @@ impl ClientConfig {
             client_config = client_config.retry_quota(false);
         }
 
-        const ENV_VAR_KEY_CRT_ELG_THREADS: &str = "UNSTABLE_CRT_EVENTLOOP_THREADS";
-        if let Some(crt_elg_threads) = std::env::var_os(ENV_VAR_KEY_CRT_ELG_THREADS) {
-            let crt_elg_threads = crt_elg_threads.to_string_lossy().parse::<u16>().unwrap_or_else(|_| {
-                panic!(
-                    "Invalid value for environment variable {ENV_VAR_KEY_CRT_ELG_THREADS}. Must be positive integer."
-                )
-            });
-            client_config = client_config.event_loop_threads(crt_elg_threads);
+        if let Some(threads) = event_loop_threads(self.max_event_loop_threads, env::var_os(EVENT_LOOP_THREADS_ENV)) {
+            client_config = client_config.event_loop_threads(threads);
         }
 
         let mut endpoint_config = EndpointConfig::new(self.region.as_str())
@@ -272,6 +269,19 @@ impl ClientConfig {
             Ok(client)
         }
     }
+}
+
+const EVENT_LOOP_THREADS_ENV: &str = "UNSTABLE_CRT_EVENTLOOP_THREADS";
+
+fn event_loop_threads(limit: Option<NonZeroU16>, env_value: Option<std::ffi::OsString>) -> Option<u16> {
+    if let Some(limit) = limit {
+        return Some(limit.get().min(EventLoopGroup::default_loop_count()));
+    }
+    env_value.map(|value| {
+        value.to_string_lossy().parse::<u16>().unwrap_or_else(|_| {
+            panic!("Invalid value for environment variable {EVENT_LOOP_THREADS_ENV}. Must be positive integer.")
+        })
+    })
 }
 
 /// Return whether the S3 client should retry failed requests without a retry quota.
@@ -333,6 +343,14 @@ fn validate_client_for_bucket(
 mod tests {
     use super::*;
     use crate::memory::{CandidateSize, PagedPool};
+
+    #[test]
+    fn event_loop_thread_limit_overrides_experimental_setting() {
+        assert_eq!(event_loop_threads(None, None), None);
+        assert_eq!(event_loop_threads(None, Some("100".into())), Some(100));
+        assert_eq!(event_loop_threads(None, Some("0".into())), Some(0));
+        assert_eq!(event_loop_threads(NonZeroU16::new(1), Some("100".into())), Some(1));
+    }
 
     #[test]
     fn test_read_part_size_within_budget_no_clamp() {
@@ -421,6 +439,7 @@ mod tests {
             requester_pays: false,
             expected_bucket_owner: None,
             throughput_target: TargetThroughputSetting::Default,
+            max_event_loop_threads: None,
             bind: None,
             part_config,
             user_agent: UserAgent::new(None),

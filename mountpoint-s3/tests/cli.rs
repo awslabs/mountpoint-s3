@@ -45,6 +45,19 @@ fn prefix_doesnt_end_in_slash() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+#[test_case("0")]
+#[test_case("-1")]
+#[test_case("65536")]
+fn reject_invalid_event_loop_thread_limit(value: &str) {
+    let mut cmd = Command::new(cargo::cargo_bin!("mount-s3"));
+    cmd.arg("test-bucket")
+        .arg("test/dir")
+        .arg(format!("--max-event-loop-threads={value}"));
+    cmd.assert().failure().stderr(predicate::str::contains(format!(
+        "invalid value '{value}' for '--max-event-loop-threads <N>'"
+    )));
+}
+
 #[test]
 fn max_dir_mode_exceeded() -> Result<(), Box<dyn std::error::Error>> {
     let dir = assert_fs::TempDir::new()?;
