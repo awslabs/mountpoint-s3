@@ -1,5 +1,7 @@
 ## Unreleased
 
+* Add `--fs-name` to set the file system name that is shown as the source of the mount, for example in `mount` output. It defaults to `mountpoint-s3`. ([#2043](https://github.com/awslabs/mountpoint-s3/issues/2043))
+
 ## v1.26.0 (December 10, 2026)
 
 * Mountpoint is now built and packaged on AL2023, but still uses glibc 2.17. The mount-s3.rpm includes a SHA256 digest which is required for certain FIPS enabled operating systems. ([#2045](https://github.com/awslabs/mountpoint-s3/pull/2045))

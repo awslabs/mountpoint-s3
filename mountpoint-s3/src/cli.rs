@@ -168,6 +168,14 @@ For FUSE file descriptors (Linux-only), it should be of the format `/dev/fd/N`.\
 
     #[clap(
         long,
+        help = "Name of the file system shown as the source of the mount [default: mountpoint-s3]",
+        value_name = "NAME",
+        help_heading = MOUNT_OPTIONS_HEADER
+    )]
+    pub fs_name: Option<String>,
+
+    #[clap(
+        long,
         help = "Maximum throughput in Gbps [default: auto-detected on EC2 instances, 10 Gbps elsewhere]",
         value_name = "N",
         value_parser = value_parser!(u64).range(1..),
@@ -743,6 +751,7 @@ impl CliArgs {
             allow_root: self.allow_root,
             allow_other: self.allow_other,
             clone_fd: self.clone_fd_from_env(),
+            fs_name: self.fs_name.clone(),
         };
         FuseSessionConfig::new(mount_point, fuse_options, self.max_threads as usize)
     }
