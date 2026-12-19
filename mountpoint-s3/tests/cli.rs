@@ -181,6 +181,55 @@ fn validate_log_files_permissions() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[test]
+fn log_file_mode_is_applied() -> Result<(), Box<dyn std::error::Error>> {
+    let mut cmd = Command::new(cargo::cargo_bin!("mount-s3"));
+    let dir = assert_fs::TempDir::new()?;
+    let log_dir = assert_fs::TempDir::new()?;
+    let log_dir = log_dir.path().join("logs");
+
+    cmd.arg("test-bucket").arg(dir.path());
+    cmd.arg(format!("--log-directory={}", log_dir.to_str().unwrap()));
+    cmd.arg("--log-file-mode=600");
+    cmd.assert().failure();
+
+    let mut checked = 0;
+    for log_file in fs::read_dir(&log_dir).unwrap() {
+        let metadata = fs::metadata(log_file.unwrap().path()).unwrap();
+        assert!(metadata.is_file());
+        assert_eq!(0o600, metadata.permissions().mode() & 0o7777);
+        checked += 1;
+    }
+    assert!(checked > 0, "expected a log file to be created");
+
+    Ok(())
+}
+
+#[test]
+fn log_file_mode_requires_log_directory() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = assert_fs::TempDir::new()?;
+    let mut cmd = Command::new(cargo::cargo_bin!("mount-s3"));
+
+    cmd.arg("test-bucket").arg(dir.path()).arg("--log-file-mode=600");
+    cmd.assert()
+        .failure()
+        .stderr(predicate::str::contains("--log-directory"));
+
+    Ok(())
+}
+
+#[test]
+fn invalid_log_file_mode() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = assert_fs::TempDir::new()?;
+    let mut cmd = Command::new(cargo::cargo_bin!("mount-s3"));
+
+    cmd.arg("test-bucket").arg(dir.path()).arg("--log-file-mode=800");
+    let error_message = "'--log-file-mode <MODE>': must be a valid octal number";
+    cmd.assert().failure().stderr(predicate::str::contains(error_message));
+
+    Ok(())
+}
+
+#[test]
 fn allow_other_conflict() -> Result<(), Box<dyn std::error::Error>> {
     let dir = assert_fs::TempDir::new()?;
     let mut cmd = Command::new(cargo::cargo_bin!("mount-s3"));
