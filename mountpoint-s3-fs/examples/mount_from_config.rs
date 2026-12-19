@@ -157,6 +157,7 @@ impl ConfigOptions {
     fn build_logging_config(&self) -> LoggingConfig {
         LoggingConfig {
             log_file: None,
+            log_file_mode: None,
             log_to_stdout: true,
             default_filter: self.loglevel.clone().unwrap_or("debug,awscrt=off".to_string()),
         }
