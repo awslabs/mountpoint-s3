@@ -34,6 +34,9 @@ pub mod error_logger;
 mod syslog;
 use self::syslog::SyslogLayer;
 
+/// Default permission bits for log files created by Mountpoint.
+const DEFAULT_LOG_FILE_MODE: u32 = 0o640;
+
 /// Configuration for Mountpoint logging.
 ///
 /// This configuration struct is safe to use across forks.
@@ -41,6 +44,8 @@ use self::syslog::SyslogLayer;
 pub struct LoggingConfig {
     /// File to write logs into. If unspecified, logs will be routed to syslog.
     pub log_file: Option<PathBuf>,
+    /// Permission bits for the log file if it is created. Defaults to `0o640` if unspecified.
+    pub log_file_mode: Option<u16>,
     /// Whether to duplicate logs to stdout in addition to syslog or the log directory.
     pub log_to_stdout: bool,
     /// The default filter directive (in the sense of [tracing_subscriber::filter::EnvFilter]) to
@@ -141,7 +146,10 @@ fn init_tracing_subscriber(config: LoggingConfig) -> anyhow::Result<LoggingHandl
         let mut dir_builder = DirBuilder::new();
         dir_builder.recursive(true).mode(0o750);
         let mut file_options = OpenOptions::new();
-        file_options.mode(0o640).append(true).create(true);
+        file_options
+            .mode(config.log_file_mode.map_or(DEFAULT_LOG_FILE_MODE, u32::from))
+            .append(true)
+            .create(true);
 
         if let Some(parent_dir) = log_file_path.parent() {
             dir_builder.create(parent_dir).context("failed to create log folder")?;
