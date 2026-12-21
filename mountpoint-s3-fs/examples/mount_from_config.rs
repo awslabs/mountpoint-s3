@@ -16,6 +16,7 @@ use mountpoint_s3_fs::{
     manifest::{ChannelConfig, Manifest, ManifestMetablock, ingest_manifest},
     memory::{CandidateSize, PagedPool},
     metrics::{self, MetricsSinkHandle},
+    prefetch::PrefetcherConfig,
     s3::config::{ClientConfig, MemoryLimitSetting, PartConfig, Region, TargetThroughputSetting},
 };
 use nix::sys::signal::{self, Signal};
@@ -124,10 +125,16 @@ impl ConfigOptions {
         if let Some(gid) = self.gid {
             fs_config.gid = gid;
         }
+        Ok(fs_config)
+    }
+
+    fn build_prefetcher_config(&self) -> PrefetcherConfig {
         // For this binary we expect sequential read pattern. Thus, opt-out from the 1MB-initial request,
         // trading-off latency for throughput and more accurate memory limiting.
-        fs_config.prefetcher_config.initial_request_size = 0;
-        Ok(fs_config)
+        PrefetcherConfig {
+            initial_request_size: 0,
+            ..Default::default()
+        }
     }
 
     fn build_client_config(&self, mem_limit: usize) -> Result<ClientConfig> {
@@ -307,6 +314,7 @@ fn mount_filesystem(
     let mut data_cache_config = config.build_data_cache_config()?;
     let managed_cache_dir = setup_disk_cache_directory(&mut data_cache_config)?;
     let mp_config = MountpointConfig::new(config.build_fuse_session_config()?, fs_config, data_cache_config)?
+        .prefetcher_config(config.build_prefetcher_config())
         .error_logger(error_logger);
 
     // Create the client and runtime

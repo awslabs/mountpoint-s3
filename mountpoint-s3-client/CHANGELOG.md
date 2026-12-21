@@ -1,4 +1,6 @@
-## Unreleased
+## Unreleased (v0.24.1)
+
+* Add `MockBucket::object` and `MockBucket::put_object`, for in-memory fakes that read and write the objects of a `MockBucket`. `object` returns an object of the bucket. `put_object` serves a PutObject request with the whole object. ([#2094](https://github.com/awslabs/mountpoint-s3/pull/2094))
 
 ## v0.24.0 (December 10, 2026)
 
