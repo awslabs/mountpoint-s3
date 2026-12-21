@@ -1,57 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797604288662,
+  "lastUpdate": 1797853149633,
   "repoUrl": "https://github.com/awslabs/mountpoint-s3",
   "entries": {
     "Throughput Benchmark (S3 Express One Zone, Incremental Upload, Memory-Limited)": [
-      {
-        "commit": {
-          "author": {
-            "email": "jetong@amazon.co.uk",
-            "name": "Jensen Tong",
-            "username": "jet-tong"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": false,
-          "id": "0d76acf34fc7f7fe86f76b70058ef1b8307c62fa",
-          "message": "Update publishing crates doc as fuser is in a different workspace (#2042)\n\n### Description\n\nUpdate `doc/PUBLISHING_CRATES.md` for the crate layout after #2005.\n\nSince #2005, `mountpoint-s3-fuser` declares its own `[workspace]` and is\nexcluded from the root workspace. So `cargo publish --workspace` does\nnot include it, `-p mountpoint-s3-fuser` cannot select it, and `cargo\npublish --workspace --dry-run` fails at `mountpoint-s3-fs` until the new\nfuser version is on crates.io.\n\n- Publish `mountpoint-s3-fuser` first with `--manifest-path\nmountpoint-s3-fuser/Cargo.toml`.\n- Move the workspace dry run after it.\n- Keep the per-crate steps for the other crates, and add publishing all\nfour together with `cargo publish --workspace` when they all need a\nrelease (it is the process used for the v1.25.0 release, a slightly\nquicker way to publish them all together :) )\n\n### Does this change impact existing behavior?\n\nNo.\n\n### Does this change need a changelog entry? Does it require a version\nchange?\n\nNo.\n\n---\n\nBy submitting this pull request, I confirm that my contribution is made\nunder the terms of the Apache 2.0 license and I agree to the terms of\nthe [Developer Certificate of Origin\n(DCO)](https://developercertificate.org/).\n\n---------\n\nSigned-off-by: Jensen Tong <jetong@amazon.com>\nCo-authored-by: Jensen Tong <jetong@amazon.com>",
-          "timestamp": "2026-11-16T11:41:06Z",
-          "tree_id": "3556337ce06bdb7f7248bbd65a45fc3804b3cb96",
-          "url": "https://github.com/awslabs/mountpoint-s3/commit/0d76acf34fc7f7fe86f76b70058ef1b8307c62fa"
-        },
-        "date": 1794832711142,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "sequential_read,sequential_write_four_threads",
-            "value": 565.828515625,
-            "unit": "MiB/s"
-          },
-          {
-            "name": "sequential_read_two_threads,sequential_write_two_threads",
-            "value": 475.4072265625,
-            "unit": "MiB/s"
-          },
-          {
-            "name": "sequential_read_four_threads,sequential_write",
-            "value": 622.151171875,
-            "unit": "MiB/s"
-          },
-          {
-            "name": "sequential_write_direct_io",
-            "value": 111.5158203125,
-            "unit": "MiB/s"
-          },
-          {
-            "name": "sequential_write",
-            "value": 111.2763671875,
-            "unit": "MiB/s"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -1469,6 +1420,55 @@ window.BENCHMARK_DATA = {
           {
             "name": "sequential_write",
             "value": 111.45546875,
+            "unit": "MiB/s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0476eae43311c9c83a8cf9d8f9be65fd8974858f",
+          "message": "Bump aws-actions/amazon-ecr-login from 2.2.0 to 2.2.1 (#2113)\n\nBumps\n[aws-actions/amazon-ecr-login](https://github.com/aws-actions/amazon-ecr-login)\nfrom 2.2.0 to 2.2.1.\n<details>\n<summary>Release notes</summary>\n<p><em>Sourced from <a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/releases\">aws-actions/amazon-ecr-login's\nreleases</a>.</em></p>\n<blockquote>\n<h2>v2.2.1</h2>\n<p>See the <a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/blob/HEAD/CHANGELOG.md\">changelog</a>\nfor details about the changes included in this release.</p>\n</blockquote>\n</details>\n<details>\n<summary>Changelog</summary>\n<p><em>Sourced from <a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/blob/main/CHANGELOG.md\">aws-actions/amazon-ecr-login's\nchangelog</a>.</em></p>\n<blockquote>\n<h1>Changelog</h1>\n<p>All notable changes to this project will be documented in this file.\nSee <a\nhref=\"https://github.com/conventional-changelog/standard-version\">standard-version</a>\nfor commit guidelines.</p>\n<h3><a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/compare/v2.2.0...v2.2.1\">2.2.1</a>\n(2026-12-09)</h3>\n<h3>Bug Fixes</h3>\n<ul>\n<li>reject non-200 proxy CONNECT responses (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1486\">#1486</a>)\n(<a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/2ded031ca84311115c81edcd9801ce1c28f0169b\">2ded031</a>)</li>\n</ul>\n<h3>Dependency Updates</h3>\n<ul>\n<li><strong>deps:</strong> bump <code>@​aws-sdk/client-ecr</code> from\n3.1164.0 to 3.1169.0 (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1431\">#1431</a>)\n(<a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/f1f9b964fef1281c00010b0fb70af885ac918eed\">f1f9b96</a>)</li>\n<li><strong>deps:</strong> bump <code>@​aws-sdk/client-ecr</code> from\n3.1169.0 to 3.1175.0 (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1452\">#1452</a>)\n(<a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/5e2303be8c0aa543a4a66cfed3ef5b1ebbebccbb\">5e2303b</a>)</li>\n<li><strong>deps:</strong> bump <code>@​aws-sdk/client-ecr</code> from\n3.1175.0 to 3.1179.0 (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1465\">#1465</a>)\n(<a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/04bea41c49cb039a51513f977b2b34e0dd54c277\">04bea41</a>)</li>\n<li><strong>deps:</strong> bump <code>@​aws-sdk/client-ecr</code> from\n3.1179.0 to 3.1185.0 (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1488\">#1488</a>)\n(<a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/f701bc33b26870dc2b2e5f67160363a89a5eba1a\">f701bc3</a>)</li>\n<li><strong>deps:</strong> bump <code>@​aws-sdk/client-ecr-public</code>\nfrom 3.1164.0 to 3.1169.0 (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1429\">#1429</a>)\n(<a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/979f84ccfaeb68bfe2fb027d4c38c99d00e4f37c\">979f84c</a>)</li>\n<li><strong>deps:</strong> bump <code>@​aws-sdk/client-ecr-public</code>\nfrom 3.1169.0 to 3.1175.0 (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1451\">#1451</a>)\n(<a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/1e9234b81fac1b4101f77f5178abad8bae934c39\">1e9234b</a>)</li>\n<li><strong>deps:</strong> bump <code>@​aws-sdk/client-ecr-public</code>\nfrom 3.1175.0 to 3.1179.0 (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1467\">#1467</a>)\n(<a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/36f512e2bc55a6de0a1798a80e488fce2d9cd6d6\">36f512e</a>)</li>\n<li><strong>deps:</strong> bump <code>@​aws-sdk/client-ecr-public</code>\nfrom 3.1179.0 to 3.1185.0 (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1490\">#1490</a>)\n(<a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/c0c8b17ef4a1cd4e322f8fac5a35694c0d8d01f3\">c0c8b17</a>)</li>\n<li><strong>deps:</strong> bump <code>@​aws-sdk/client-signin</code>\nfrom 3.1165.0 to 3.1169.0 (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1428\">#1428</a>)\n(<a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/2f26f8218a1c1ef94d4d156d3c38b61b95389ea0\">2f26f82</a>)</li>\n<li><strong>deps:</strong> bump <code>@​aws-sdk/client-signin</code>\nfrom 3.1169.0 to 3.1175.0 (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1450\">#1450</a>)\n(<a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/9117c397bc2981b4f5e36c26db76d99e21d5fbd3\">9117c39</a>)</li>\n<li><strong>deps:</strong> bump <code>@​aws-sdk/client-signin</code>\nfrom 3.1175.0 to 3.1179.0 (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1468\">#1468</a>)\n(<a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/4ad93b4e419f2a39d3d8650986d1c8a288e96470\">4ad93b4</a>)</li>\n<li><strong>deps:</strong> bump <code>@​aws-sdk/client-signin</code>\nfrom 3.1179.0 to 3.1185.0 (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1487\">#1487</a>)\n(<a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/ee9cf55d045d13446c78148525f034997853da51\">ee9cf55</a>)</li>\n<li><strong>deps:</strong> bump\n<code>@​aws-sdk/credential-providers</code> (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1430\">#1430</a>)\n(<a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/68e1f1a22aefa0ddd07fc0d4f249161806657177\">68e1f1a</a>)</li>\n<li><strong>deps:</strong> bump\n<code>@​aws-sdk/credential-providers</code> (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1449\">#1449</a>)\n(<a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/72e5c8298fd2a7de6d3f538235685bcbfc1d61d2\">72e5c82</a>)</li>\n<li><strong>deps:</strong> bump\n<code>@​aws-sdk/credential-providers</code> (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1464\">#1464</a>)\n(<a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/efdaf28bc64eb1d86a6c3510845e6ef3baa41e7c\">efdaf28</a>)</li>\n<li><strong>deps:</strong> bump\n<code>@​aws-sdk/credential-providers</code> (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1489\">#1489</a>)\n(<a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/44000c59acc9314370f99f626076cbe5d4f38b9c\">44000c5</a>)</li>\n</ul>\n<h2><a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/compare/v2.1.7...v2.2.0\">2.2.0</a>\n(2026-11-17)</h2>\n<h3>Features</h3>\n<ul>\n<li>add opt-in ECR global token support (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1424\">#1424</a>)\n(<a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/fe4daf009b3a8756356675025552d1922de0f046\">fe4daf0</a>)</li>\n</ul>\n<h3>Dependency Updates</h3>\n<ul>\n<li><strong>deps:</strong> bump <code>@​aws-sdk/client-ecr</code> from\n3.1111.0 to 3.1116.0 (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1253\">#1253</a>)\n(<a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/d77be086ce0f0b67e13bd993362f4129ac247feb\">d77be08</a>)</li>\n<li><strong>deps:</strong> bump <code>@​aws-sdk/client-ecr</code> from\n3.1116.0 to 3.1121.0 (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1273\">#1273</a>)\n(<a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/667cd9c4e7b65fd1b8418a61df3d9a22a71fc859\">667cd9c</a>)</li>\n<li><strong>deps:</strong> bump <code>@​aws-sdk/client-ecr</code> from\n3.1121.0 to 3.1127.0 (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1289\">#1289</a>)\n(<a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/b83c8245598562d141523c84f7368cea7984ee25\">b83c824</a>)</li>\n<li><strong>deps:</strong> bump <code>@​aws-sdk/client-ecr</code> from\n3.1127.0 to 3.1131.0 (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1305\">#1305</a>)\n(<a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/8a2bd4275a02ffeab057042a5c4d7c025b142c7b\">8a2bd42</a>)</li>\n<li><strong>deps:</strong> bump <code>@​aws-sdk/client-ecr</code> from\n3.1131.0 to 3.1136.0 (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1318\">#1318</a>)\n(<a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/34357e611212397a463ad581e57cefed6a4dc829\">34357e6</a>)</li>\n<li><strong>deps:</strong> bump <code>@​aws-sdk/client-ecr</code> from\n3.1136.0 to 3.1141.0 (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1333\">#1333</a>)\n(<a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/c97caf7b75298d22a260a2f1ecd009cd9c667a6a\">c97caf7</a>)</li>\n<li><strong>deps:</strong> bump <code>@​aws-sdk/client-ecr</code> from\n3.1141.0 to 3.1146.0 (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1346\">#1346</a>)\n(<a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/a0350f8254a7da575682aa6f3712e193b233f4b3\">a0350f8</a>)</li>\n<li><strong>deps:</strong> bump <code>@​aws-sdk/client-ecr</code> from\n3.1146.0 to 3.1149.0 (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1358\">#1358</a>)\n(<a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/5880ccb7cfda7ed3b4f0338a212dd46e01649ef6\">5880ccb</a>)</li>\n<li><strong>deps:</strong> bump <code>@​aws-sdk/client-ecr</code> from\n3.1149.0 to 3.1152.0 (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1373\">#1373</a>)\n(<a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/b241197de40b19bf65f9895bbb7d6ddd5b4fe3ab\">b241197</a>)</li>\n</ul>\n<!-- raw HTML omitted -->\n</blockquote>\n<p>... (truncated)</p>\n</details>\n<details>\n<summary>Commits</summary>\n<ul>\n<li><a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47\"><code>4e2d8e3</code></a>\nchore(release): 2.2.1</li>\n<li><a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/d8b5f04d79ee00ff2660dbcecb14d7cac512822a\"><code>d8b5f04</code></a>\nchore: Update dist (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1505\">#1505</a>)</li>\n<li><a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/c0c8b17ef4a1cd4e322f8fac5a35694c0d8d01f3\"><code>c0c8b17</code></a>\nchore(deps): bump <code>@​aws-sdk/client-ecr-public</code> from 3.1179.0\nto 3.1185.0 (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1490\">#1490</a>)</li>\n<li><a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/0ee4e2627e59d459f4011c6f599804d24e135687\"><code>0ee4e26</code></a>\nchore: Update dist (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1501\">#1501</a>)</li>\n<li><a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/2ded031ca84311115c81edcd9801ce1c28f0169b\"><code>2ded031</code></a>\nfix: reject non-200 proxy CONNECT responses (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1486\">#1486</a>)</li>\n<li><a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/ee9cf55d045d13446c78148525f034997853da51\"><code>ee9cf55</code></a>\nchore(deps): bump <code>@​aws-sdk/client-signin</code> from 3.1179.0 to\n3.1185.0 (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1487\">#1487</a>)</li>\n<li><a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/5080d321c6638476494fd2f8d34769d130f0be7f\"><code>5080d32</code></a>\nchore: Update dist (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1495\">#1495</a>)</li>\n<li><a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/a91f6305083f782d3f9d13081de0f9c8b872a670\"><code>a91f630</code></a>\nchore(deps-dev): bump globals from 17.14.0 to 17.15.0 (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1491\">#1491</a>)</li>\n<li><a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/f701bc33b26870dc2b2e5f67160363a89a5eba1a\"><code>f701bc3</code></a>\nchore(deps): bump <code>@​aws-sdk/client-ecr</code> from 3.1179.0 to\n3.1185.0 (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1488\">#1488</a>)</li>\n<li><a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/commit/44000c59acc9314370f99f626076cbe5d4f38b9c\"><code>44000c5</code></a>\nchore(deps): bump <code>@​aws-sdk/credential-providers</code> (<a\nhref=\"https://redirect.github.com/aws-actions/amazon-ecr-login/issues/1489\">#1489</a>)</li>\n<li>Additional commits viewable in <a\nhref=\"https://github.com/aws-actions/amazon-ecr-login/compare/7290e214a610b32bc0eef81748948b6d466a8783...4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47\">compare\nview</a></li>\n</ul>\n</details>\n<br />\n\n\n[![Dependabot compatibility\nscore](https://dependabot-badges.githubapp.com/badges/compatibility_score?dependency-name=aws-actions/amazon-ecr-login&package-manager=github_actions&previous-version=2.2.0&new-version=2.2.1)](https://docs.github.com/en/github/managing-security-vulnerabilities/about-dependabot-security-updates#about-compatibility-scores)\n\nDependabot will resolve any conflicts with this PR as long as you don't\nalter it yourself. You can also trigger a rebase manually by commenting\n`@dependabot rebase`.\n\n[//]: # (dependabot-automerge-start)\n[//]: # (dependabot-automerge-end)\n\n---\n\n<details>\n<summary>Dependabot commands and options</summary>\n<br />\n\nYou can trigger Dependabot actions by commenting on this PR:\n- `@dependabot rebase` will rebase this PR\n- `@dependabot recreate` will recreate this PR, overwriting any edits\nthat have been made to it\n- `@dependabot show <dependency name> ignore conditions` will show all\nof the ignore conditions of the specified dependency\n- `@dependabot ignore this major version` will close this PR and stop\nDependabot creating any more for this major version (unless you reopen\nthe PR or upgrade to it yourself)\n- `@dependabot ignore this minor version` will close this PR and stop\nDependabot creating any more for this minor version (unless you reopen\nthe PR or upgrade to it yourself)\n- `@dependabot ignore this dependency` will close this PR and stop\nDependabot creating any more for this dependency (unless you reopen the\nPR or upgrade to it yourself)\n\n\n</details>\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-21T10:16:47Z",
+          "tree_id": "89a33b173e2f943f4cacc47c2310af8848c46c35",
+          "url": "https://github.com/awslabs/mountpoint-s3/commit/0476eae43311c9c83a8cf9d8f9be65fd8974858f"
+        },
+        "date": 1797853147939,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "sequential_read,sequential_write_four_threads",
+            "value": 563.9673828125,
+            "unit": "MiB/s"
+          },
+          {
+            "name": "sequential_read_two_threads,sequential_write_two_threads",
+            "value": 478.72587890625,
+            "unit": "MiB/s"
+          },
+          {
+            "name": "sequential_read_four_threads,sequential_write",
+            "value": 621.2267578125,
+            "unit": "MiB/s"
+          },
+          {
+            "name": "sequential_write_direct_io",
+            "value": 110.12978515625,
+            "unit": "MiB/s"
+          },
+          {
+            "name": "sequential_write",
+            "value": 111.69287109375,
             "unit": "MiB/s"
           }
         ]
