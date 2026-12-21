@@ -1,57 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797605189708,
+  "lastUpdate": 1797852501138,
   "repoUrl": "https://github.com/awslabs/mountpoint-s3",
   "entries": {
     "Throughput Benchmark - Peak Memory Usage (S3 Express One Zone, Incremental Upload)": [
-      {
-        "commit": {
-          "author": {
-            "email": "jetong@amazon.co.uk",
-            "name": "Jensen Tong",
-            "username": "jet-tong"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": false,
-          "id": "c18f30d82f76457f3e8ff882a4d29451654aeb24",
-          "message": "Update changelogs to prepare v1.25.0 release (#2035)\n\n### Description\n\n- Add v1.25.0 / v0.x.0 changelog headers\n- Add missing mountpoint-s3 entries: #1954 (directory lookup after empty\nlist pages, which I think affects customer behaviour in mount-s3 usage)\nand the CRT update #1967, #2010, #2020 (with some important mount-s3\nfacing changes)\n- Add missing #2032 PR links\n- Credit external contributors on #1957, #1985, #1954 and #2023 (just\nbecause previous releases did that)\n\n### Does this change impact existing behavior?\n\nNo\n\n### Does this change need a changelog entry? Does it require a version\nchange?\n\nThis PR changes changelog entries and does not need a change log entry.\n\n---\n\nBy submitting this pull request, I confirm that my contribution is made\nunder the terms of the Apache 2.0 license and I agree to the terms of\nthe [Developer Certificate of Origin\n(DCO)](https://developercertificate.org/).\n\n---------\n\nSigned-off-by: Jensen Tong <jetong@amazon.com>\nCo-authored-by: Jensen Tong <jetong@amazon.com>",
-          "timestamp": "2026-11-12T14:22:53Z",
-          "tree_id": "0bee418b6bee203ddd057bb02d6e9cfb74293019",
-          "url": "https://github.com/awslabs/mountpoint-s3/commit/c18f30d82f76457f3e8ff882a4d29451654aeb24"
-        },
-        "date": 1794497643771,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "mix_1r4w",
-            "value": 10558.91796875,
-            "unit": "MiB"
-          },
-          {
-            "name": "mix_2r2w",
-            "value": 8533.4296875,
-            "unit": "MiB"
-          },
-          {
-            "name": "mix_4r1w",
-            "value": 10281.0546875,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_write_direct",
-            "value": 2133.953125,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_write",
-            "value": 2342.11328125,
-            "unit": "MiB"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -1469,6 +1420,55 @@ window.BENCHMARK_DATA = {
           {
             "name": "seq_write",
             "value": 2341.43359375,
+            "unit": "MiB"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "6f7ffd3d74b6175188b887eecfb94522a7a31b37",
+          "message": "Bump taiki-e/install-action from 2.90.11 to 2.91.1 (#2114)\n\nBumps\n[taiki-e/install-action](https://github.com/taiki-e/install-action) from\n2.90.11 to 2.91.1.\n<details>\n<summary>Release notes</summary>\n<p><em>Sourced from <a\nhref=\"https://github.com/taiki-e/install-action/releases\">taiki-e/install-action's\nreleases</a>.</em></p>\n<blockquote>\n<h2>2.91.1</h2>\n<ul>\n<li>\n<p>Update <code>uv@latest</code> to 0.13.14.</p>\n</li>\n<li>\n<p>Update <code>mdbook-d2@latest</code> to 0.3.11.</p>\n</li>\n</ul>\n<h2>2.91.0</h2>\n<ul>\n<li>\n<p>Fix an issue where the <code>oxfmt</code> version was referenced with\nthe <code>oxlint</code> version instead of the <code>oxfmt</code>\nversion. (<a\nhref=\"https://redirect.github.com/taiki-e/install-action/pull/2081\">#2081</a>,\nthanks <a\nhref=\"https://github.com/rami3l\"><code>@​rami3l</code></a>)</p>\n</li>\n<li>\n<p>Update <code>oxfmt@latest</code> to 0.82.0.</p>\n</li>\n<li>\n<p>Update <code>tombi@latest</code> to 1.12.0.</p>\n</li>\n<li>\n<p>Update <code>rclone@latest</code> to 1.76.1.</p>\n</li>\n<li>\n<p>Update <code>protoc@latest</code> to 3.37.0.</p>\n</li>\n<li>\n<p>Update <code>d2@latest</code> to 0.11.0.</p>\n</li>\n<li>\n<p>Update <code>cargo-hack@latest</code> to 0.6.48.</p>\n</li>\n</ul>\n<h2>2.90.19</h2>\n<ul>\n<li>\n<p>Work around <a\nhref=\"https://redirect.github.com/actions/runner-images/issues/15504\">GitHub\nActions runner issue that <code>unzip</code> command sometimes\nunavailable</a> by using <code>7z</code>. (<a\nhref=\"https://redirect.github.com/taiki-e/install-action/pull/2080\">#2080</a>)</p>\n</li>\n<li>\n<p>Update <code>mise@latest</code> to 2026.12.6.</p>\n</li>\n</ul>\n<h2>2.90.18</h2>\n<ul>\n<li>\n<p>Update <code>kingfisher@latest</code> to 2.22.0.</p>\n</li>\n<li>\n<p>Update <code>dprint@latest</code> to 0.66.3.</p>\n</li>\n</ul>\n<h2>2.90.17</h2>\n<ul>\n<li>\n<p>Update <code>prek@latest</code> to 0.6.1.</p>\n</li>\n<li>\n<p>Update <code>mise@latest</code> to 2026.12.5.</p>\n</li>\n<li>\n<p>Update <code>martin@latest</code> to 2.1.0.</p>\n</li>\n<li>\n<p>Update <code>kingfisher@latest</code> to 2.21.0.</p>\n</li>\n<li>\n<p>Update <code>kache@latest</code> to 2.5.1.</p>\n</li>\n<li>\n<p>Update <code>dprint@latest</code> to 0.66.2.</p>\n</li>\n<li>\n<p>Update <code>cargo-vet@latest</code> to 0.10.4.</p>\n</li>\n<li>\n<p>Update <code>cargo-tarpaulin@latest</code> to 0.38.1.</p>\n</li>\n<li>\n<p>Update <code>cargo-llvm-cov@latest</code> to 0.9.4.</p>\n</li>\n</ul>\n<h2>2.90.16</h2>\n<!-- raw HTML omitted -->\n</blockquote>\n<p>... (truncated)</p>\n</details>\n<details>\n<summary>Commits</summary>\n<ul>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/062d82859d20a0f57c83c675991076a8024f2d02\"><code>062d828</code></a>\nRelease 2.91.1</li>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/0606ed6fbda656ce1ff3fe8d96e9f5bfa6973a7b\"><code>0606ed6</code></a>\nUpdate mise manifest</li>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/066f068bdd36250bbe9e38213ae68443aa71bdc2\"><code>066f068</code></a>\nUpdate <code>uv@latest</code> to 0.13.14</li>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/8fa7a8578628fcf67caa3c3dd5ecbdd7662672ed\"><code>8fa7a85</code></a>\nUpdate <code>mdbook-d2@latest</code> to 0.3.11</li>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/2043f08db94444fab578425570c356c4765df8da\"><code>2043f08</code></a>\nUpdate cargo-vet manifest</li>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/6b1983e84476c97f6b18dcdbcd440e2c7b9cb579\"><code>6b1983e</code></a>\nRelease 2.91.0</li>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/cb6b54ad9db09ae337424ff21b63f140cfe33b00\"><code>cb6b54a</code></a>\nUpdate changelog</li>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/fc2700f75a9005c0e30e2195a158e5341bc9ff5e\"><code>fc2700f</code></a>\nFix release detection for <code>oxfmt</code> (<a\nhref=\"https://redirect.github.com/taiki-e/install-action/issues/2081\">#2081</a>)</li>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/13b45758d72ad3d1b853ee13e613a7457a108a0b\"><code>13b4575</code></a>\nUpdate uv manifest</li>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/b4aef5d2b6f8148840fd10544fe51c804d8d2084\"><code>b4aef5d</code></a>\nUpdate <code>tombi@latest</code> to 1.12.0</li>\n<li>Additional commits viewable in <a\nhref=\"https://github.com/taiki-e/install-action/compare/v2.90.11...v2.91.1\">compare\nview</a></li>\n</ul>\n</details>\n<br />\n\n\n[![Dependabot compatibility\nscore](https://dependabot-badges.githubapp.com/badges/compatibility_score?dependency-name=taiki-e/install-action&package-manager=github_actions&previous-version=2.90.11&new-version=2.91.1)](https://docs.github.com/en/github/managing-security-vulnerabilities/about-dependabot-security-updates#about-compatibility-scores)\n\nDependabot will resolve any conflicts with this PR as long as you don't\nalter it yourself. You can also trigger a rebase manually by commenting\n`@dependabot rebase`.\n\n[//]: # (dependabot-automerge-start)\n[//]: # (dependabot-automerge-end)\n\n---\n\n<details>\n<summary>Dependabot commands and options</summary>\n<br />\n\nYou can trigger Dependabot actions by commenting on this PR:\n- `@dependabot rebase` will rebase this PR\n- `@dependabot recreate` will recreate this PR, overwriting any edits\nthat have been made to it\n- `@dependabot show <dependency name> ignore conditions` will show all\nof the ignore conditions of the specified dependency\n- `@dependabot ignore this major version` will close this PR and stop\nDependabot creating any more for this major version (unless you reopen\nthe PR or upgrade to it yourself)\n- `@dependabot ignore this minor version` will close this PR and stop\nDependabot creating any more for this minor version (unless you reopen\nthe PR or upgrade to it yourself)\n- `@dependabot ignore this dependency` will close this PR and stop\nDependabot creating any more for this dependency (unless you reopen the\nPR or upgrade to it yourself)\n\n\n</details>\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-21T10:15:11Z",
+          "tree_id": "a96984111188c4593ad4a7a6a6003531d01de658",
+          "url": "https://github.com/awslabs/mountpoint-s3/commit/6f7ffd3d74b6175188b887eecfb94522a7a31b37"
+        },
+        "date": 1797852501052,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "mix_1r4w",
+            "value": 10562.8984375,
+            "unit": "MiB"
+          },
+          {
+            "name": "mix_2r2w",
+            "value": 8389.29296875,
+            "unit": "MiB"
+          },
+          {
+            "name": "mix_4r1w",
+            "value": 10279.97265625,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_write_direct",
+            "value": 2117.078125,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_write",
+            "value": 2116.984375,
             "unit": "MiB"
           }
         ]
