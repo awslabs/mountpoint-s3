@@ -568,6 +568,86 @@ jobs:
         retention-days: 3
         if-no-files-found: error
 
+  # Compares the stripped size of the packaged `mount-s3` of each architecture with the latest release's.
+  # On pull requests, also compares it with the base branch's latest build, which push runs save in the
+  # cache, and comments when it changed by at least the threshold. Checks out the scripts of the commit the
+  # workflow runs for, which is the base branch on pull requests: the job runs no code from the pull request.
+  binary-size:
+    name: Binary size
+    needs: packaging
+    runs-on: ubuntu-22.04 # GitHub-hosted
+    permissions:
+      contents: read
+      pull-requests: write # to comment on the pull request
+
+    steps:
+    - name: Checkout the binary size script
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        sparse-checkout: .github/actions/scripts
+
+    - name: Download unofficial packages
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: packages-*
+        path: ./packages
+
+    - name: Download latest release
+      run: |
+        mkdir releases
+        curl --fail --silent --show-error --location --retry 3 --output ./releases/x86_64.tar.gz "https://s3.amazonaws.com/mountpoint-s3-release/latest/x86_64/mount-s3.tar.gz"
+        curl --fail --silent --show-error --location --retry 3 --output ./releases/aarch64.tar.gz "https://s3.amazonaws.com/mountpoint-s3-release/latest/arm64/mount-s3.tar.gz"
+
+    # The runner's strip only handles x86_64 binaries.
+    - name: Install binutils for all architectures
+      run: sudo apt-get update -q && sudo apt-get install -y -q binutils-multiarch
+
+    - name: Restore the base branch's binary size
+      if: github.event_name == 'pull_request_target'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ./binary-size
+        key: binary-size-${{ github.base_ref }}-${{ github.event.pull_request.base.sha }}
+        restore-keys: binary-size-${{ github.base_ref }}-
+
+    - name: Check binary size
+      id: size
+      env:
+        BASE_REF: ${{ github.base_ref }}
+        # Comment when the binary changed by at least this percentage from the base branch's.
+        CHANGE_THRESHOLD_PERCENT: 1
+      run: |
+        .github/actions/scripts/check-binary-size.sh ./packages ./releases ./binary-size > binary-size.md
+        cat binary-size.md >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Save the binary size
+      if: github.event_name == 'push'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ./binary-size
+        key: binary-size-${{ github.ref_name }}-${{ github.sha }}
+
+    # Posts the comment when the size changed by at least the threshold, then updates it on every run.
+    - name: Comment on the pull request
+      if: github.event_name == 'pull_request_target'
+      continue-on-error: true # a failed comment doesn't block the pull request
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      env:
+        CHANGED: ${{ steps.size.outputs.changed }}
+      with:
+        script: |
+          const marker = '<!-- binary-size -->';
+          const body = `${marker}\n${require('fs').readFileSync('binary-size.md', 'utf8')}`;
+          const issue = { ...context.repo, issue_number: context.payload.pull_request.number };
+          const comments = await github.paginate(github.rest.issues.listComments, issue);
+          const comment = comments.find((c) => c.user?.login === 'github-actions[bot]' && c.body?.startsWith(marker));
+          if (comment) {
+            await github.rest.issues.updateComment({ ...context.repo, comment_id: comment.id, body });
+          } else if (process.env.CHANGED === 'true') {
+            await github.rest.issues.createComment({ ...issue, body });
+          }
+
   test-packages:
     name: Test ${{ matrix.distro.name }} package on ${{ matrix.arch.name }}
     needs: [packaging, approval]
@@ -671,6 +751,7 @@ jobs:
       - metrics
       - test-rpm
       - packaging
+      - binary-size
       - test-packages
     steps:
       - name: Verify jobs succeeded
