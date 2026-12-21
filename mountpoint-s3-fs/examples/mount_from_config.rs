@@ -99,6 +99,7 @@ impl ConfigOptions {
             allow_root: self.allow_root,
             auto_unmount: self.auto_unmount.unwrap_or(false),
             clone_fd: false,
+            fs_name: None,
         };
         FuseSessionConfig::new(mount_point, fuse_options, self.max_threads.unwrap_or(16))
     }
