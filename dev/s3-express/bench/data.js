@@ -1,142 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797609400775,
+  "lastUpdate": 1797856823308,
   "repoUrl": "https://github.com/awslabs/mountpoint-s3",
   "entries": {
     "Throughput Benchmark (S3 Express One Zone)": [
-      {
-        "commit": {
-          "author": {
-            "email": "alexpax@amazon.co.uk",
-            "name": "Alessandro Passaro",
-            "username": "passaro"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": false,
-          "id": "a51612942fb0e301ee50177f85289772d47c30a3",
-          "message": "Update dependencies and replace humantime-serde with jiff (#2046)\n\n`cargo deny` fails on two new advisories:\n\n* RUSTSEC-2026-0544 (heap buffer overflow in zlib) affects `libz-sys`\n1.1.31, a build dependency through `built` and `git2`. Running `cargo\nupdate` moves it to 1.1.33, along with routine updates to other\ndependencies.\n* RUSTSEC-2026-0542 marks `humantime` as unmaintained, with no fixed\nversion. It was only used, through `humantime-serde`, to parse the\ndurations in the `s3io_benchmark` example configuration. The example now\nuses `jiff`, which parses the same duration strings (such as `100ms` or\n`1h 30m`) and ISO 8601 durations, but rejects days and weeks.\n\nRemove the ignore entry for RUSTSEC-2025-0141 from `deny.toml`, as\n`bincode` is no longer a dependency.\n\n### Does this change impact existing behavior?\n\nNo. Mountpoint is unchanged. The `s3io_benchmark` example no longer\naccepts durations in days or weeks.\n\n### Does this change need a changelog entry? Does it require a version\nchange?\n\nNo. Only `Cargo.lock`, a dev-dependency and an example change.\n\n---\n\nBy submitting this pull request, I confirm that my contribution is made\nunder the terms of the Apache 2.0 license and I agree to the terms of\nthe [Developer Certificate of Origin\n(DCO)](https://developercertificate.org/).\n\n---------\n\nSigned-off-by: Alessandro Passaro <alexpax@amazon.com>\nCo-authored-by: Alessandro Passaro <alexpax@amazon.com>",
-          "timestamp": "2026-11-17T14:07:54Z",
-          "tree_id": "fb2e1bec726a6cb00160171d83d121b3bf6bc394",
-          "url": "https://github.com/awslabs/mountpoint-s3/commit/a51612942fb0e301ee50177f85289772d47c30a3"
-        },
-        "date": 1794933200940,
-        "tool": "customBiggerIsBetter",
-        "benches": [
-          {
-            "name": "sequential_read,sequential_write_four_threads",
-            "value": 5133.02509765625,
-            "unit": "MiB/s"
-          },
-          {
-            "name": "sequential_read_two_threads,sequential_write_two_threads",
-            "value": 4516.70234375,
-            "unit": "MiB/s"
-          },
-          {
-            "name": "sequential_read_four_threads,sequential_write",
-            "value": 5949.378515625001,
-            "unit": "MiB/s"
-          },
-          {
-            "name": "random_read_four_threads_direct_io",
-            "value": 109.34931640625,
-            "unit": "MiB/s"
-          },
-          {
-            "name": "random_read_four_threads_direct_io_small_file",
-            "value": 156.023046875,
-            "unit": "MiB/s"
-          },
-          {
-            "name": "random_read_four_threads",
-            "value": 105.69365234375,
-            "unit": "MiB/s"
-          },
-          {
-            "name": "random_read_four_threads_small_file",
-            "value": 142.08623046875,
-            "unit": "MiB/s"
-          },
-          {
-            "name": "random_read_direct_io",
-            "value": 25.9935546875,
-            "unit": "MiB/s"
-          },
-          {
-            "name": "random_read_direct_io_small_file",
-            "value": 37.9248046875,
-            "unit": "MiB/s"
-          },
-          {
-            "name": "random_read",
-            "value": 26.3251953125,
-            "unit": "MiB/s"
-          },
-          {
-            "name": "random_read_small_file",
-            "value": 36.3681640625,
-            "unit": "MiB/s"
-          },
-          {
-            "name": "sequential_read_four_threads_direct_io",
-            "value": 6309.8919921875,
-            "unit": "MiB/s"
-          },
-          {
-            "name": "sequential_read_four_threads_direct_io_small_file",
-            "value": 541.1060546875,
-            "unit": "MiB/s"
-          },
-          {
-            "name": "sequential_read_four_threads",
-            "value": 5304.751953125,
-            "unit": "MiB/s"
-          },
-          {
-            "name": "sequential_read_four_threads_small_file",
-            "value": 537.37822265625,
-            "unit": "MiB/s"
-          },
-          {
-            "name": "sequential_read_direct_io",
-            "value": 1541.2048828125,
-            "unit": "MiB/s"
-          },
-          {
-            "name": "sequential_read_direct_io_small_file",
-            "value": 137.9845703125,
-            "unit": "MiB/s"
-          },
-          {
-            "name": "sequential_read",
-            "value": 1496.18115234375,
-            "unit": "MiB/s"
-          },
-          {
-            "name": "seq_read_skip_17m",
-            "value": 1320.93056640625,
-            "unit": "MiB/s"
-          },
-          {
-            "name": "sequential_read_small_file",
-            "value": 129.48076171875,
-            "unit": "MiB/s"
-          },
-          {
-            "name": "sequential_write_direct_io",
-            "value": 1410.95078125,
-            "unit": "MiB/s"
-          },
-          {
-            "name": "sequential_write",
-            "value": 1046.75703125,
-            "unit": "MiB/s"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -4019,6 +3885,140 @@ window.BENCHMARK_DATA = {
           {
             "name": "sequential_write",
             "value": 916.69326171875,
+            "unit": "MiB/s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "6f7ffd3d74b6175188b887eecfb94522a7a31b37",
+          "message": "Bump taiki-e/install-action from 2.90.11 to 2.91.1 (#2114)\n\nBumps\n[taiki-e/install-action](https://github.com/taiki-e/install-action) from\n2.90.11 to 2.91.1.\n<details>\n<summary>Release notes</summary>\n<p><em>Sourced from <a\nhref=\"https://github.com/taiki-e/install-action/releases\">taiki-e/install-action's\nreleases</a>.</em></p>\n<blockquote>\n<h2>2.91.1</h2>\n<ul>\n<li>\n<p>Update <code>uv@latest</code> to 0.13.14.</p>\n</li>\n<li>\n<p>Update <code>mdbook-d2@latest</code> to 0.3.11.</p>\n</li>\n</ul>\n<h2>2.91.0</h2>\n<ul>\n<li>\n<p>Fix an issue where the <code>oxfmt</code> version was referenced with\nthe <code>oxlint</code> version instead of the <code>oxfmt</code>\nversion. (<a\nhref=\"https://redirect.github.com/taiki-e/install-action/pull/2081\">#2081</a>,\nthanks <a\nhref=\"https://github.com/rami3l\"><code>@​rami3l</code></a>)</p>\n</li>\n<li>\n<p>Update <code>oxfmt@latest</code> to 0.82.0.</p>\n</li>\n<li>\n<p>Update <code>tombi@latest</code> to 1.12.0.</p>\n</li>\n<li>\n<p>Update <code>rclone@latest</code> to 1.76.1.</p>\n</li>\n<li>\n<p>Update <code>protoc@latest</code> to 3.37.0.</p>\n</li>\n<li>\n<p>Update <code>d2@latest</code> to 0.11.0.</p>\n</li>\n<li>\n<p>Update <code>cargo-hack@latest</code> to 0.6.48.</p>\n</li>\n</ul>\n<h2>2.90.19</h2>\n<ul>\n<li>\n<p>Work around <a\nhref=\"https://redirect.github.com/actions/runner-images/issues/15504\">GitHub\nActions runner issue that <code>unzip</code> command sometimes\nunavailable</a> by using <code>7z</code>. (<a\nhref=\"https://redirect.github.com/taiki-e/install-action/pull/2080\">#2080</a>)</p>\n</li>\n<li>\n<p>Update <code>mise@latest</code> to 2026.12.6.</p>\n</li>\n</ul>\n<h2>2.90.18</h2>\n<ul>\n<li>\n<p>Update <code>kingfisher@latest</code> to 2.22.0.</p>\n</li>\n<li>\n<p>Update <code>dprint@latest</code> to 0.66.3.</p>\n</li>\n</ul>\n<h2>2.90.17</h2>\n<ul>\n<li>\n<p>Update <code>prek@latest</code> to 0.6.1.</p>\n</li>\n<li>\n<p>Update <code>mise@latest</code> to 2026.12.5.</p>\n</li>\n<li>\n<p>Update <code>martin@latest</code> to 2.1.0.</p>\n</li>\n<li>\n<p>Update <code>kingfisher@latest</code> to 2.21.0.</p>\n</li>\n<li>\n<p>Update <code>kache@latest</code> to 2.5.1.</p>\n</li>\n<li>\n<p>Update <code>dprint@latest</code> to 0.66.2.</p>\n</li>\n<li>\n<p>Update <code>cargo-vet@latest</code> to 0.10.4.</p>\n</li>\n<li>\n<p>Update <code>cargo-tarpaulin@latest</code> to 0.38.1.</p>\n</li>\n<li>\n<p>Update <code>cargo-llvm-cov@latest</code> to 0.9.4.</p>\n</li>\n</ul>\n<h2>2.90.16</h2>\n<!-- raw HTML omitted -->\n</blockquote>\n<p>... (truncated)</p>\n</details>\n<details>\n<summary>Commits</summary>\n<ul>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/062d82859d20a0f57c83c675991076a8024f2d02\"><code>062d828</code></a>\nRelease 2.91.1</li>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/0606ed6fbda656ce1ff3fe8d96e9f5bfa6973a7b\"><code>0606ed6</code></a>\nUpdate mise manifest</li>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/066f068bdd36250bbe9e38213ae68443aa71bdc2\"><code>066f068</code></a>\nUpdate <code>uv@latest</code> to 0.13.14</li>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/8fa7a8578628fcf67caa3c3dd5ecbdd7662672ed\"><code>8fa7a85</code></a>\nUpdate <code>mdbook-d2@latest</code> to 0.3.11</li>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/2043f08db94444fab578425570c356c4765df8da\"><code>2043f08</code></a>\nUpdate cargo-vet manifest</li>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/6b1983e84476c97f6b18dcdbcd440e2c7b9cb579\"><code>6b1983e</code></a>\nRelease 2.91.0</li>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/cb6b54ad9db09ae337424ff21b63f140cfe33b00\"><code>cb6b54a</code></a>\nUpdate changelog</li>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/fc2700f75a9005c0e30e2195a158e5341bc9ff5e\"><code>fc2700f</code></a>\nFix release detection for <code>oxfmt</code> (<a\nhref=\"https://redirect.github.com/taiki-e/install-action/issues/2081\">#2081</a>)</li>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/13b45758d72ad3d1b853ee13e613a7457a108a0b\"><code>13b4575</code></a>\nUpdate uv manifest</li>\n<li><a\nhref=\"https://github.com/taiki-e/install-action/commit/b4aef5d2b6f8148840fd10544fe51c804d8d2084\"><code>b4aef5d</code></a>\nUpdate <code>tombi@latest</code> to 1.12.0</li>\n<li>Additional commits viewable in <a\nhref=\"https://github.com/taiki-e/install-action/compare/v2.90.11...v2.91.1\">compare\nview</a></li>\n</ul>\n</details>\n<br />\n\n\n[![Dependabot compatibility\nscore](https://dependabot-badges.githubapp.com/badges/compatibility_score?dependency-name=taiki-e/install-action&package-manager=github_actions&previous-version=2.90.11&new-version=2.91.1)](https://docs.github.com/en/github/managing-security-vulnerabilities/about-dependabot-security-updates#about-compatibility-scores)\n\nDependabot will resolve any conflicts with this PR as long as you don't\nalter it yourself. You can also trigger a rebase manually by commenting\n`@dependabot rebase`.\n\n[//]: # (dependabot-automerge-start)\n[//]: # (dependabot-automerge-end)\n\n---\n\n<details>\n<summary>Dependabot commands and options</summary>\n<br />\n\nYou can trigger Dependabot actions by commenting on this PR:\n- `@dependabot rebase` will rebase this PR\n- `@dependabot recreate` will recreate this PR, overwriting any edits\nthat have been made to it\n- `@dependabot show <dependency name> ignore conditions` will show all\nof the ignore conditions of the specified dependency\n- `@dependabot ignore this major version` will close this PR and stop\nDependabot creating any more for this major version (unless you reopen\nthe PR or upgrade to it yourself)\n- `@dependabot ignore this minor version` will close this PR and stop\nDependabot creating any more for this minor version (unless you reopen\nthe PR or upgrade to it yourself)\n- `@dependabot ignore this dependency` will close this PR and stop\nDependabot creating any more for this dependency (unless you reopen the\nPR or upgrade to it yourself)\n\n\n</details>\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-21T10:15:11Z",
+          "tree_id": "a96984111188c4593ad4a7a6a6003531d01de658",
+          "url": "https://github.com/awslabs/mountpoint-s3/commit/6f7ffd3d74b6175188b887eecfb94522a7a31b37"
+        },
+        "date": 1797856821438,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "sequential_read,sequential_write_four_threads",
+            "value": 5210.12685546875,
+            "unit": "MiB/s"
+          },
+          {
+            "name": "sequential_read_two_threads,sequential_write_two_threads",
+            "value": 4491.508593750001,
+            "unit": "MiB/s"
+          },
+          {
+            "name": "sequential_read_four_threads,sequential_write",
+            "value": 5906.77470703125,
+            "unit": "MiB/s"
+          },
+          {
+            "name": "random_read_four_threads_direct_io",
+            "value": 110.59814453125,
+            "unit": "MiB/s"
+          },
+          {
+            "name": "random_read_four_threads_direct_io_small_file",
+            "value": 160.35126953125,
+            "unit": "MiB/s"
+          },
+          {
+            "name": "random_read_four_threads",
+            "value": 108.97568359375,
+            "unit": "MiB/s"
+          },
+          {
+            "name": "random_read_four_threads_small_file",
+            "value": 143.8298828125,
+            "unit": "MiB/s"
+          },
+          {
+            "name": "random_read_direct_io",
+            "value": 28.279296875,
+            "unit": "MiB/s"
+          },
+          {
+            "name": "random_read_direct_io_small_file",
+            "value": 37.95673828125,
+            "unit": "MiB/s"
+          },
+          {
+            "name": "random_read",
+            "value": 25.6689453125,
+            "unit": "MiB/s"
+          },
+          {
+            "name": "random_read_small_file",
+            "value": 36.5685546875,
+            "unit": "MiB/s"
+          },
+          {
+            "name": "sequential_read_four_threads_direct_io",
+            "value": 6183.8546875,
+            "unit": "MiB/s"
+          },
+          {
+            "name": "sequential_read_four_threads_direct_io_small_file",
+            "value": 543.42353515625,
+            "unit": "MiB/s"
+          },
+          {
+            "name": "sequential_read_four_threads",
+            "value": 5316.03076171875,
+            "unit": "MiB/s"
+          },
+          {
+            "name": "sequential_read_four_threads_small_file",
+            "value": 542.06708984375,
+            "unit": "MiB/s"
+          },
+          {
+            "name": "sequential_read_direct_io",
+            "value": 1645.05029296875,
+            "unit": "MiB/s"
+          },
+          {
+            "name": "sequential_read_direct_io_small_file",
+            "value": 130.21767578125,
+            "unit": "MiB/s"
+          },
+          {
+            "name": "sequential_read",
+            "value": 1498.43701171875,
+            "unit": "MiB/s"
+          },
+          {
+            "name": "seq_read_skip_17m",
+            "value": 1295.52109375,
+            "unit": "MiB/s"
+          },
+          {
+            "name": "sequential_read_small_file",
+            "value": 132.86484375,
+            "unit": "MiB/s"
+          },
+          {
+            "name": "sequential_write_direct_io",
+            "value": 1893.3611328125,
+            "unit": "MiB/s"
+          },
+          {
+            "name": "sequential_write",
+            "value": 972.1953125,
             "unit": "MiB/s"
           }
         ]
