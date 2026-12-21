@@ -1,5 +1,7 @@
 ## Unreleased
 
+* Expose the CRT processor count function.
+
 ## v0.18.1 (December 10, 2026)
 
 * Update to latest CRT dependencies.

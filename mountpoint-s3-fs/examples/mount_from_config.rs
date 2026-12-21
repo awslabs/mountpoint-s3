@@ -146,6 +146,7 @@ impl ConfigOptions {
             requester_pays: false,
             expected_bucket_owner: self.expected_bucket_owner.clone(),
             throughput_target,
+            max_event_loop_threads: None,
             bind: None,
             part_config: PartConfig::with_part_size(self.part_size())
                 .validate(MemoryLimitSetting::Default(mem_limit))?,
