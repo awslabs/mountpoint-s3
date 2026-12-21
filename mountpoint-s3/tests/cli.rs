@@ -1,3 +1,5 @@
+// Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
 use assert_cmd::cargo;
 use assert_cmd::prelude::*; // Add methods on commands
 use predicates::prelude::*; // Used for writing assertions
@@ -346,4 +348,39 @@ fn fstab_no_options() -> Result<(), Box<dyn std::error::Error>> {
     cmd.assert().failure().stderr(predicate::str::contains(error_message));
 
     Ok(())
+}
+
+#[test_case("0")]
+#[test_case("129")]
+#[test_case("-1")]
+#[test_case("not-a-number")]
+fn invalid_max_read_streams(value: &str) {
+    Command::new(cargo::cargo_bin!("mount-s3"))
+        .args([
+            "test-bucket",
+            "missing-mount-point",
+            &format!("--max-read-streams={value}"),
+        ])
+        .assert()
+        .failure()
+        .code(2)
+        .stderr(predicate::str::contains("--max-read-streams"));
+}
+
+#[test_case("1")]
+#[test_case("64")]
+#[test_case("128")]
+fn valid_max_read_streams(value: &str) {
+    let dir = assert_fs::TempDir::new().unwrap();
+    let missing = dir.path().join("missing");
+    Command::new(cargo::cargo_bin!("mount-s3"))
+        .arg("test-bucket")
+        .arg(&missing)
+        .arg(format!("--max-read-streams={value}"))
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(format!(
+            "mount point {} does not exist",
+            missing.display()
+        )));
 }

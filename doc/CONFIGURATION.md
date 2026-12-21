@@ -1,3 +1,5 @@
+<!-- Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+
 # Configuring Mountpoint for Amazon S3
 
 In most scenarios, you can use Mountpoint by running the following command, where you should replace `amzn-s3-demo-bucket` with the name of your Amazon S3 bucket, and `/path/to/mount` with the directory you want to mount your bucket into:
@@ -325,6 +327,14 @@ At mount time, Mountpoint automatically selects appropriate defaults to provide 
 * Mountpoint scales the number and rate of parallel requests to meet a targeted maximum network throughput. This maximum is shared across all file and directory accesses made by a single Mountpoint process. By default, Mountpoint sets this maximum network throughput to the [available network bandwidth](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-instance-network-bandwidth.html) when running on an EC2 instance or to 10 Gbps elsewhere. Mountpoint detects the instance type from the instance's DMI tables in `/sys/devices/virtual/dmi/id/`, falling back to [instance metadata (IMDS)](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-instance-metadata.html). To change this default, use the `--maximum-throughput-gbps` command-line argument, providing a value in gigabits-per-second (Gbps). For example, if you have multiple Mountpoint processes on the same instance, you can adjust this argument to partition the available network bandwidth between them.
 * By default, Mountpoint can serve up to 16 concurrent file or directory operations, and automatically scales up to reach this limit. If your application makes more than this many concurrent reads and writes (including to the same or different files), you can improve performance by increasing this limit with the `--max-threads` command-line argument. Higher values of this flag might cause Mountpoint to use more of your instance's resources.
 * When reading or writing files to S3, Mountpoint divides them into parts and uses parallel requests to improve throughput. You can change the part size Mountpoint uses for these parallel requests using the `--read-part-size` and `--write-part-size` command-line arguments, providing a maximum number of bytes per part for reading or writing respectively. For Mountpoint v1.7.2 or earlier, use `--part-size` instead. The default value for these arguments is 8 MiB (8,306,688 bytes), which in our testing is the largest value that achieves maximum throughput. Larger values can reduce the number of billed requests Mountpoint makes, but also reduce the throughput of object reads and writes to S3.
+
+### Concurrent readers on one file handle
+
+For applications whose threads read separate sequential regions through one file handle, use `--max-read-streams N` to retain an independent prefetch stream for each caller thread. Accepted values are 1 through 128; the default is 1, which shares a single stream. For example, `--max-read-streams 8 --max-threads 32` allows up to eight retained streams per open file and up to 32 concurrent FUSE operations across the mount.
+
+The stream limit is per open file, while `--max-threads` and `--memory-target` apply to the whole mount. Streams share the existing buffer pool and memory target. At capacity, a new caller replaces the least recently used idle stream. If all streams have active reads, the new caller shares an existing stream until capacity becomes available. Requests without a caller thread ID share reader zero. Interleaved reads from a single thread still share one stream.
+
+Short backward reads, including delayed memory-mapped page faults, preserve forward prefetch. Retained backward data is reclaimable under memory pressure. Disk-cache fills use dedicated workers and bounded asynchronous backpressure so a slow cache write does not block the S3 request executor.
 
 ### Configuring memory usage
 

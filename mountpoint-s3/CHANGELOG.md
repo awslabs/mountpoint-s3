@@ -1,4 +1,6 @@
-## Unreleased
+## Unreleased (v1.27.0)
+
+* Add `--max-read-streams` to retain bounded independent prefetch streams for threads reading one file handle. The default remains one stream. Preserve forward prefetch across nearby backward reads, and prevent disk-cache writes from blocking the S3 request executor. Addresses [#1886](https://github.com/awslabs/mountpoint-s3/issues/1886).
 
 ## v1.26.0 (December 10, 2026)
 
