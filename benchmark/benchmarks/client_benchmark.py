@@ -44,7 +44,7 @@ class ClientBenchmark(BaseBenchmark):
             subprocess_args.extend(["--throughput-target-gbps", str(max_throughput)])
 
         if (read_part_size := self.cfg.read_part_size) is not None:
-            subprocess_args.extend(["--part-size", read_part_size])
+            subprocess_args.extend(["--part-size", str(read_part_size)])
 
         subprocess_args.extend(["--output-file", "client-output.json"])
         subprocess_args.append("real")
