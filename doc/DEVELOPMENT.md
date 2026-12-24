@@ -168,4 +168,4 @@ cargo nextest run --features fuse_tests,s3_tests
 
 ## Contributing Guidelines
 
-For detailed contribution information, review [CONTRIBUTING.md](doc/CONTRIBUTING.md).
+For detailed contribution information, review [CONTRIBUTING.md](CONTRIBUTING.md).
