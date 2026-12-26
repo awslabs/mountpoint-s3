@@ -1,4 +1,6 @@
-## Unreleased
+## Unreleased (v1.26.1)
+
+* Fix Mountpoint failing to start when `AWS_REGION` or `AWS_ENDPOINT_URL` is set to an empty value. An empty value now counts as unset. ([#NNNN](https://github.com/awslabs/mountpoint-s3/pull/NNNN))
 
 ## v1.26.0 (December 10, 2026)
 
