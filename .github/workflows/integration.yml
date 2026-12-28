@@ -92,7 +92,7 @@ jobs:
         # Allow fork PR checkouts since we gate deployments and the code only has access to ephemeral test cluster
         allow-unsafe-pr-checkout: true
     - name: Set up Rust toolchain
-      uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
       with:
         # Allow warnings in `mountpoint-s3-fuser`.
         build-warnings: "warn"
@@ -157,7 +157,7 @@ jobs:
         # Allow fork PR checkouts since we gate deployments and the code only has access to ephemeral test cluster
         allow-unsafe-pr-checkout: true
     - name: Set up Rust toolchain
-      uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
       with:
         # Allow warnings in `mountpoint-s3-fuser`.
         build-warnings: "warn"
@@ -223,7 +223,7 @@ jobs:
           # Allow fork PR checkouts since we gate deployments and the code only has access to ephemeral test cluster
           allow-unsafe-pr-checkout: true
       - name: Set up Rust toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           # Allow warnings in `mountpoint-s3-fuser`.
           build-warnings: "warn"
@@ -267,7 +267,7 @@ jobs:
         # Allow fork PR checkouts since we gate deployments and the code only has access to ephemeral test cluster
         allow-unsafe-pr-checkout: true
     - name: Set up Rust toolchain
-      uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
       with:
         # Allow warnings in `mountpoint-s3-fuser`.
         build-warnings: "warn"
@@ -319,7 +319,7 @@ jobs:
           # Allow fork PR checkouts since we gate deployments and the code only has access to ephemeral test cluster
           allow-unsafe-pr-checkout: true
       - name: Set up Rust toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           # Allow warnings in `mountpoint-s3-fuser`.
           build-warnings: "warn"
