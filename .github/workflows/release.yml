@@ -53,3 +53,26 @@ jobs:
         branch: main
         token: ${{ secrets.GITHUB_TOKEN }}
         ref: "refs/tags/mountpoint-s3-${{env.VERSION}}"
+    - name: Add binaries to release notes
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        set -euo pipefail
+        tag="mountpoint-s3-${VERSION}"
+        base="https://s3.amazonaws.com/mountpoint-s3-release/${VERSION}"
+        notes_file="${RUNNER_TEMP}/release-notes.md"
+        {
+          gh release view "${tag}" --json body --jq .body
+          printf '\n## Binaries\n'
+          for arch in x86_64 arm64; do
+            printf '\n### %s\n' "${arch}"
+            for artifact in "RPM:rpm" "RPM (SUSE):suse.rpm" "DEB:deb" "tar.gz:tar.gz"; do
+              label="${artifact%%:*}"
+              url="${base}/${arch}/mount-s3-${VERSION}-${arch}.${artifact#*:}"
+              printf '* %s: %s\n' "${label}" "${url}"
+              printf '* %s signature: %s.asc\n' "${label}" "${url}"
+            done
+          done
+        } > "${notes_file}"
+        gh release edit "${tag}" --notes-file "${notes_file}"

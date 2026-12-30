@@ -1,12 +1,15 @@
-## Unreleased (v0.18.0)
-
-* Update to latest CRT dependencies.
+## Unreleased
 
 * Add `CredentialsProvider::new_delegate`, a credentials provider that sources credentials from a Rust `CredentialsSource` through a `CredentialsCallback`.
 * Add `CredentialsProvider::get_credentials`, which queries a provider for `Credentials`, and `Credentials`, which can be created from `CredentialsOptions` with `Credentials::new`, exposes its keys, session token and expiration, and can be cloned.
 * Add `CredentialsProvider::new_imds`, the instance metadata (IMDS) credentials provider, which falls back to IMDSv1 when the IMDSv2 token request fails for any reason but an invalid request (400), unless `CredentialsProviderImdsOptions::ec2_metadata_v1_disabled` is set. It ignores the proxy environment variables: its requests never go through a proxy.
 
 * Add `RetryConfig::max_backoff`, the largest delay before a retry, in whole seconds. Code that builds a `RetryConfig` must set it (`Duration::ZERO` selects the S3 client's default of 20 s).
+
+## v0.18.0 (December 10, 2026)
+
+* `EventLoopGroup::new_default` now caps the default number of event loops at 96 (half the host's processors, at most 96) when `max_threads` is `None` or `Some(0)`. ([#2083](https://github.com/awslabs/mountpoint-s3/pull/2083))
+* Update to latest CRT dependencies.
 
 ## v0.17.0 (November 12, 2026)
 

@@ -1,13 +1,4 @@
-## Unreleased (v0.24.0)
-
-### Breaking changes
-
-* `S3CrtClient::rename_object` and `S3CrtClient::copy_object` now percent-encode the source key. Callers must pass the plain key, as for the destination key: a source key that the caller percent-encoded is encoded twice. Renames and copies of source keys with non-ASCII characters, a newline, a `%` followed by two hexadecimal digits or other special characters used to fail. Some renames renamed another object instead. ([#2077](https://github.com/awslabs/mountpoint-s3/pull/2077))
-
-### Other changes
-
-* Add `EndpointConfig::disable_s3express_session_auth`, which makes the client sign requests to directory buckets with its own credentials instead of S3 Express session credentials, so that it sends no CreateSession requests. ([#2048](https://github.com/awslabs/mountpoint-s3/pull/2048))
-* Update to latest CRT dependencies.
+## Unreleased
 
 * Re-export `Credentials`, `CredentialsOptions`, `CredentialsSource` and `CredentialsCallback` from `mountpoint-s3-crt` in `config`, to build a `CredentialsProvider` for `S3ClientAuthConfig::Provider` that sources credentials from Rust code.
 * Add `config::imds_credentials_provider`, an instance metadata (IMDS) credentials provider with its own event loop thread.
@@ -16,6 +7,19 @@
 
 * Add `ThroughputMockClient::mock_bucket`, the bucket the client serves, to share its state with other in-memory views.
 * Add `config::INITIAL_RETRY_BACKOFF` (500 ms) and `config::MAX_RETRY_BACKOFF` (20 s), the backoff with which `S3CrtClient` retries failed requests.
+
+## v0.24.0 (December 10, 2026)
+
+### Breaking changes
+
+* `S3CrtClient::rename_object` and `S3CrtClient::copy_object` now percent-encode the source key. Callers must pass the plain key, as for the destination key: a source key that the caller percent-encoded is encoded twice. Renames and copies of source keys with non-ASCII characters, a newline, a `%` followed by two hexadecimal digits or other special characters used to fail. Some renames renamed another object instead. ([#2077](https://github.com/awslabs/mountpoint-s3/pull/2077))
+* `S3CrtClient` now pins the default credentials provider chain (`S3ClientAuthConfig::Default`) to the first provider that returns credentials. ([#2049](https://github.com/awslabs/mountpoint-s3/pull/2049))
+
+### Other changes
+
+* `S3CrtClient` now uses at most 96 event loop threads by default (half the host's vCPUs), unless `S3ClientConfig::event_loop_threads` is set to a non-zero value. ([#2083](https://github.com/awslabs/mountpoint-s3/pull/2083))
+* Add `EndpointConfig::disable_s3express_session_auth`, which makes the client sign requests to directory buckets with its own credentials instead of S3 Express session credentials, so that it sends no CreateSession requests. ([#2048](https://github.com/awslabs/mountpoint-s3/pull/2048))
+* Update to latest CRT dependencies.
 
 ## v0.23.0 (November 12, 2026)
 
