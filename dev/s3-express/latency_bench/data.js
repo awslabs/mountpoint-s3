@@ -1,72 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798640019390,
+  "lastUpdate": 1798643033127,
   "repoUrl": "https://github.com/awslabs/mountpoint-s3",
   "entries": {
     "Latency Benchmark (S3 Express One Zone)": [
-      {
-        "commit": {
-          "author": {
-            "email": "alexpax@amazon.co.uk",
-            "name": "Alessandro Passaro",
-            "username": "passaro"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": false,
-          "id": "e04e457a3e0e176a09ef9eb2c9d0daf1b0204037",
-          "message": "Bump url from 2.5.8 to 2.5.9 (RUSTSEC-2026-0592) (#2059)\n\nBumps url to 2.5.9 to fix RUSTSEC-2026-0592, which currently fails the\n`cargo deny` advisories check. The update also bumps form_urlencoded\nfrom 1.2.2 to 1.2.3, which url 2.5.9 requires. Cargo.lock only, no code\nchanges.\n\n### Does this change impact existing behavior?\n\nNo.\n\n### Does this change need a changelog entry? Does it require a version\nchange?\n\nNo, dependency lockfile update only.\n\n---\n\nBy submitting this pull request, I confirm that my contribution is made\nunder the terms of the Apache 2.0 license and I agree to the terms of\nthe [Developer Certificate of Origin\n(DCO)](https://developercertificate.org/).\n\nSigned-off-by: Alessandro Passaro <alexpax@amazon.com>\nCo-authored-by: Alessandro Passaro <alexpax@amazon.com>",
-          "timestamp": "2026-11-23T12:00:47Z",
-          "tree_id": "2979d5f00a9d6c25346bf64e3716bac78c517524",
-          "url": "https://github.com/awslabs/mountpoint-s3/commit/e04e457a3e0e176a09ef9eb2c9d0daf1b0204037"
-        },
-        "date": 1795437351358,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "One Byte File Creation - Average Total Latency",
-            "value": 32.82137362999998,
-            "unit": "milliseconds"
-          },
-          {
-            "name": "readdir_100",
-            "value": 0.023,
-            "unit": "seconds"
-          },
-          {
-            "name": "readdir_1000",
-            "value": 0.139,
-            "unit": "seconds"
-          },
-          {
-            "name": "readdir_10000",
-            "value": 0.539,
-            "unit": "seconds"
-          },
-          {
-            "name": "readdir_100000",
-            "value": 4.467,
-            "unit": "seconds"
-          },
-          {
-            "name": "time_to_write_one_byte_file",
-            "value": 7.987311200000001,
-            "unit": "milliseconds"
-          },
-          {
-            "name": "time_to_first_byte_read",
-            "value": 1.3731521,
-            "unit": "milliseconds"
-          },
-          {
-            "name": "time_to_first_byte_read_small_file",
-            "value": 6.5267345,
-            "unit": "milliseconds"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -1919,6 +1855,70 @@ window.BENCHMARK_DATA = {
           {
             "name": "time_to_first_byte_read_small_file",
             "value": 7.0765554,
+            "unit": "milliseconds"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "0249112a472d03866549c618360a5a4a35c0da88",
+          "message": "Bump astral-sh/setup-uv from 10.4.0 to 10.4.2 (#2099)\n\nBumps [astral-sh/setup-uv](https://github.com/astral-sh/setup-uv) from\n10.4.0 to 10.4.2.\n<details>\n<summary>Release notes</summary>\n<p><em>Sourced from <a\nhref=\"https://github.com/astral-sh/setup-uv/releases\">astral-sh/setup-uv's\nreleases</a>.</em></p>\n<blockquote>\n<h2>v10.4.2 🌈 Respect the mirror setting when selecting the version\nmanifest</h2>\n<h2>Changes</h2>\n<p>In v10.3.3 this action defaulted to download from the Astral Mirror\nand use GitHub as a fallback for both the version manifest and the uv\narchives. This change introduced a bug where\n<code>download-from-astral-mirror: false</code> was adhered to for the\nuv archives but ignored for the version manifest.</p>\n<p>Thank you <a\nhref=\"https://github.com/Rudra-G-23\"><code>@​Rudra-G-23</code></a> for\ncontributing to this fix.</p>\n<h2>🐛 Bug fixes</h2>\n<ul>\n<li>Respect the mirror setting when selecting the version manifest <a\nhref=\"https://github.com/eifinger\"><code>@​eifinger</code></a> and <a\nhref=\"https://github.com/Rudra-G-23\"><code>@​Rudra-G-23</code></a> (<a\nhref=\"https://redirect.github.com/astral-sh/setup-uv/issues/1164\">#1164</a>)</li>\n</ul>\n<h2>🧰 Maintenance</h2>\n<ul>\n<li>chore: update known checksums for 0.13.12 @<a\nhref=\"https://github.com/apps/github-actions\">github-actions[bot]</a>\n(<a\nhref=\"https://redirect.github.com/astral-sh/setup-uv/issues/1163\">#1163</a>)</li>\n</ul>\n<h2>📚 Documentation</h2>\n<ul>\n<li>docs: update version references to v10.4.1 @<a\nhref=\"https://github.com/apps/github-actions\">github-actions[bot]</a>\n(<a\nhref=\"https://redirect.github.com/astral-sh/setup-uv/issues/1159\">#1159</a>)</li>\n</ul>\n</blockquote>\n</details>\n<details>\n<summary>Commits</summary>\n<ul>\n<li><a\nhref=\"https://github.com/astral-sh/setup-uv/commit/36300bab3f61b84e19f32b6bd26b7897f3c7e951\"><code>36300ba</code></a>\nRespect the mirror setting when selecting the version manifest (<a\nhref=\"https://redirect.github.com/astral-sh/setup-uv/issues/1164\">#1164</a>)</li>\n<li><a\nhref=\"https://github.com/astral-sh/setup-uv/commit/521745f16c7559289831eec88bac40ed07bdfe1f\"><code>521745f</code></a>\nchore: update known checksums for 0.13.12 (<a\nhref=\"https://redirect.github.com/astral-sh/setup-uv/issues/1163\">#1163</a>)</li>\n<li><a\nhref=\"https://github.com/astral-sh/setup-uv/commit/7858f7849111727f0efd6f52693b726033132b8c\"><code>7858f78</code></a>\ndocs: update version references to v10.4.1 (<a\nhref=\"https://redirect.github.com/astral-sh/setup-uv/issues/1159\">#1159</a>)</li>\n<li><a\nhref=\"https://github.com/astral-sh/setup-uv/commit/2a39bcff78b189a5800d31cfcf0205c7a3e8381e\"><code>2a39bcf</code></a>\nchore: update known checksums for 0.13.11 (<a\nhref=\"https://redirect.github.com/astral-sh/setup-uv/issues/1158\">#1158</a>)</li>\n<li><a\nhref=\"https://github.com/astral-sh/setup-uv/commit/8d293aae84cfe34ff8371dcea170a3c80e239e35\"><code>8d293aa</code></a>\nchore: update known checksums for 0.13.10 (<a\nhref=\"https://redirect.github.com/astral-sh/setup-uv/issues/1157\">#1157</a>)</li>\n<li><a\nhref=\"https://github.com/astral-sh/setup-uv/commit/d94473f053da0756d20a920a482175228133e478\"><code>d94473f</code></a>\nchore(deps): bump zizmorcore/zizmor-action from 0.7.1 to 0.8.0 (<a\nhref=\"https://redirect.github.com/astral-sh/setup-uv/issues/1154\">#1154</a>)</li>\n<li><a\nhref=\"https://github.com/astral-sh/setup-uv/commit/36240b6817f1c20ccac0da7d9df9dd8a5ab8dfb5\"><code>36240b6</code></a>\nShow the version in release workflow run names (<a\nhref=\"https://redirect.github.com/astral-sh/setup-uv/issues/1151\">#1151</a>)</li>\n<li><a\nhref=\"https://github.com/astral-sh/setup-uv/commit/18988916a6ca794fd3addec862875be864a940ea\"><code>1898891</code></a>\ndocs: update version references to v10.4.0 (<a\nhref=\"https://redirect.github.com/astral-sh/setup-uv/issues/1150\">#1150</a>)</li>\n<li>See full diff in <a\nhref=\"https://github.com/astral-sh/setup-uv/compare/1db35dd8eee11c5894872e0b383ae6c406cf738d...36300bab3f61b84e19f32b6bd26b7897f3c7e951\">compare\nview</a></li>\n</ul>\n</details>\n<br />\n\n\n[![Dependabot compatibility\nscore](https://dependabot-badges.githubapp.com/badges/compatibility_score?dependency-name=astral-sh/setup-uv&package-manager=github_actions&previous-version=10.4.0&new-version=10.4.2)](https://docs.github.com/en/github/managing-security-vulnerabilities/about-dependabot-security-updates#about-compatibility-scores)\n\nDependabot will resolve any conflicts with this PR as long as you don't\nalter it yourself. You can also trigger a rebase manually by commenting\n`@dependabot rebase`.\n\n[//]: # (dependabot-automerge-start)\n[//]: # (dependabot-automerge-end)\n\n---\n\n<details>\n<summary>Dependabot commands and options</summary>\n<br />\n\nYou can trigger Dependabot actions by commenting on this PR:\n- `@dependabot rebase` will rebase this PR\n- `@dependabot recreate` will recreate this PR, overwriting any edits\nthat have been made to it\n- `@dependabot show <dependency name> ignore conditions` will show all\nof the ignore conditions of the specified dependency\n- `@dependabot ignore this major version` will close this PR and stop\nDependabot creating any more for this major version (unless you reopen\nthe PR or upgrade to it yourself)\n- `@dependabot ignore this minor version` will close this PR and stop\nDependabot creating any more for this minor version (unless you reopen\nthe PR or upgrade to it yourself)\n- `@dependabot ignore this dependency` will close this PR and stop\nDependabot creating any more for this dependency (unless you reopen the\nPR or upgrade to it yourself)\n\n\n</details>\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-30T14:30:14Z",
+          "tree_id": "b6ce72c105459fcdf2cc06e62b3332f81b26c5b3",
+          "url": "https://github.com/awslabs/mountpoint-s3/commit/0249112a472d03866549c618360a5a4a35c0da88"
+        },
+        "date": 1798643031118,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "One Byte File Creation - Average Total Latency",
+            "value": 33.16244308000001,
+            "unit": "milliseconds"
+          },
+          {
+            "name": "readdir_100",
+            "value": 0.026,
+            "unit": "seconds"
+          },
+          {
+            "name": "readdir_1000",
+            "value": 0.149,
+            "unit": "seconds"
+          },
+          {
+            "name": "readdir_10000",
+            "value": 0.561,
+            "unit": "seconds"
+          },
+          {
+            "name": "readdir_100000",
+            "value": 4.32,
+            "unit": "seconds"
+          },
+          {
+            "name": "time_to_write_one_byte_file",
+            "value": 8.2539582,
+            "unit": "milliseconds"
+          },
+          {
+            "name": "time_to_first_byte_read",
+            "value": 1.596897,
+            "unit": "milliseconds"
+          },
+          {
+            "name": "time_to_first_byte_read_small_file",
+            "value": 7.1151792,
             "unit": "milliseconds"
           }
         ]
