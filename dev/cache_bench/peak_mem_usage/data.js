@@ -1,117 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798645836519,
+  "lastUpdate": 1798648842617,
   "repoUrl": "https://github.com/awslabs/mountpoint-s3",
   "entries": {
     "Cache Throughput Benchmark - Peak Memory Usage (S3 Standard)": [
-      {
-        "commit": {
-          "author": {
-            "email": "alexpax@amazon.co.uk",
-            "name": "Alessandro Passaro",
-            "username": "passaro"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": false,
-          "id": "1cae0a438b6d7b4fed1df06965aed2fca5cc99b3",
-          "message": "Keep the disk data cache within its limit while blocks are being written (#2041)\n\n`DiskDataCache::put_block` evicted blocks until the cache was within its\nlimit, and then wrote the new block. The check counted neither the new\nblock nor the blocks that other puts were still writing. A single put\ncould therefore leave the cache one block over its limit, and concurrent\nputs that all saw the same free space could overshoot it by one block\neach. With the default limit, which keeps 5% of the file system free,\nthe file system could end up with less free space than that.\n\nA put now computes the size of its block on disk and reserves room for\nit. It then evicts until the limit holds with all the room reserved by\nputs in progress, taking the usage lock for each eviction as before. It\nreleases the room once the block is in the usage index, or when the\nwrite fails. With `--max-cache-size`, a block that cannot fit even in an\nempty cache fails without evicting anything.\n\n### Does this change impact existing behavior?\n\nYes, as a bug fix. The local cache stays within `--max-cache-size`, or\nwithin the default free-space limit, while blocks are being written, so\nit can hold one block fewer than before for the same limit. A\n`--max-cache-size` smaller than one cache block caches nothing; it used\nto keep one block. A block is also not cached when the blocks that are\nbeing written already fill the `--max-cache-size`. No CLI flags or\ndefaults change.\n\n### Does this change need a changelog entry? Does it require a version\nchange?\n\nYes. There are changelog entries for `mountpoint-s3-fs` and\n`mountpoint-s3`, with patch bumps for the fix: `mountpoint-s3-fs` 0.12.0\nto 0.12.1 and `mountpoint-s3` 1.25.0 to 1.25.1.\n\n---\n\nBy submitting this pull request, I confirm that my contribution is made\nunder the terms of the Apache 2.0 license and I agree to the terms of\nthe [Developer Certificate of Origin\n(DCO)](https://developercertificate.org/).\n\n---------\n\nSigned-off-by: Alessandro Passaro <alexpax@amazon.com>\nCo-authored-by: Alessandro Passaro <alexpax@amazon.com>",
-          "timestamp": "2026-11-17T21:00:21Z",
-          "tree_id": "e141f37c09d93048c106a386e481f2fda242cc55",
-          "url": "https://github.com/awslabs/mountpoint-s3/commit/1cae0a438b6d7b4fed1df06965aed2fca5cc99b3"
-        },
-        "date": 1794957057737,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "rand_read_4t_direct",
-            "value": 2406.921875,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_4t_direct_small",
-            "value": 62.39453125,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_4t",
-            "value": 2402.41015625,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_4t_small",
-            "value": 63.47265625,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_direct",
-            "value": 2397.984375,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_direct_small",
-            "value": 47.24609375,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read",
-            "value": 2404.22265625,
-            "unit": "MiB"
-          },
-          {
-            "name": "rand_read_small",
-            "value": 46.65625,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_4t_direct",
-            "value": 2397.296875,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_4t_direct_small",
-            "value": 58.01953125,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_4t",
-            "value": 2397.62890625,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_4t_small",
-            "value": 66.9609375,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_direct",
-            "value": 2402.65234375,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_direct_small",
-            "value": 46.23046875,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read",
-            "value": 2383.7734375,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_skip_17m",
-            "value": 2399.2109375,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_read_small",
-            "value": 43.26171875,
-            "unit": "MiB"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -3269,6 +3160,115 @@ window.BENCHMARK_DATA = {
           {
             "name": "seq_read_small",
             "value": 42.40625,
+            "unit": "MiB"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "0249112a472d03866549c618360a5a4a35c0da88",
+          "message": "Bump astral-sh/setup-uv from 10.4.0 to 10.4.2 (#2099)\n\nBumps [astral-sh/setup-uv](https://github.com/astral-sh/setup-uv) from\n10.4.0 to 10.4.2.\n<details>\n<summary>Release notes</summary>\n<p><em>Sourced from <a\nhref=\"https://github.com/astral-sh/setup-uv/releases\">astral-sh/setup-uv's\nreleases</a>.</em></p>\n<blockquote>\n<h2>v10.4.2 🌈 Respect the mirror setting when selecting the version\nmanifest</h2>\n<h2>Changes</h2>\n<p>In v10.3.3 this action defaulted to download from the Astral Mirror\nand use GitHub as a fallback for both the version manifest and the uv\narchives. This change introduced a bug where\n<code>download-from-astral-mirror: false</code> was adhered to for the\nuv archives but ignored for the version manifest.</p>\n<p>Thank you <a\nhref=\"https://github.com/Rudra-G-23\"><code>@​Rudra-G-23</code></a> for\ncontributing to this fix.</p>\n<h2>🐛 Bug fixes</h2>\n<ul>\n<li>Respect the mirror setting when selecting the version manifest <a\nhref=\"https://github.com/eifinger\"><code>@​eifinger</code></a> and <a\nhref=\"https://github.com/Rudra-G-23\"><code>@​Rudra-G-23</code></a> (<a\nhref=\"https://redirect.github.com/astral-sh/setup-uv/issues/1164\">#1164</a>)</li>\n</ul>\n<h2>🧰 Maintenance</h2>\n<ul>\n<li>chore: update known checksums for 0.13.12 @<a\nhref=\"https://github.com/apps/github-actions\">github-actions[bot]</a>\n(<a\nhref=\"https://redirect.github.com/astral-sh/setup-uv/issues/1163\">#1163</a>)</li>\n</ul>\n<h2>📚 Documentation</h2>\n<ul>\n<li>docs: update version references to v10.4.1 @<a\nhref=\"https://github.com/apps/github-actions\">github-actions[bot]</a>\n(<a\nhref=\"https://redirect.github.com/astral-sh/setup-uv/issues/1159\">#1159</a>)</li>\n</ul>\n</blockquote>\n</details>\n<details>\n<summary>Commits</summary>\n<ul>\n<li><a\nhref=\"https://github.com/astral-sh/setup-uv/commit/36300bab3f61b84e19f32b6bd26b7897f3c7e951\"><code>36300ba</code></a>\nRespect the mirror setting when selecting the version manifest (<a\nhref=\"https://redirect.github.com/astral-sh/setup-uv/issues/1164\">#1164</a>)</li>\n<li><a\nhref=\"https://github.com/astral-sh/setup-uv/commit/521745f16c7559289831eec88bac40ed07bdfe1f\"><code>521745f</code></a>\nchore: update known checksums for 0.13.12 (<a\nhref=\"https://redirect.github.com/astral-sh/setup-uv/issues/1163\">#1163</a>)</li>\n<li><a\nhref=\"https://github.com/astral-sh/setup-uv/commit/7858f7849111727f0efd6f52693b726033132b8c\"><code>7858f78</code></a>\ndocs: update version references to v10.4.1 (<a\nhref=\"https://redirect.github.com/astral-sh/setup-uv/issues/1159\">#1159</a>)</li>\n<li><a\nhref=\"https://github.com/astral-sh/setup-uv/commit/2a39bcff78b189a5800d31cfcf0205c7a3e8381e\"><code>2a39bcf</code></a>\nchore: update known checksums for 0.13.11 (<a\nhref=\"https://redirect.github.com/astral-sh/setup-uv/issues/1158\">#1158</a>)</li>\n<li><a\nhref=\"https://github.com/astral-sh/setup-uv/commit/8d293aae84cfe34ff8371dcea170a3c80e239e35\"><code>8d293aa</code></a>\nchore: update known checksums for 0.13.10 (<a\nhref=\"https://redirect.github.com/astral-sh/setup-uv/issues/1157\">#1157</a>)</li>\n<li><a\nhref=\"https://github.com/astral-sh/setup-uv/commit/d94473f053da0756d20a920a482175228133e478\"><code>d94473f</code></a>\nchore(deps): bump zizmorcore/zizmor-action from 0.7.1 to 0.8.0 (<a\nhref=\"https://redirect.github.com/astral-sh/setup-uv/issues/1154\">#1154</a>)</li>\n<li><a\nhref=\"https://github.com/astral-sh/setup-uv/commit/36240b6817f1c20ccac0da7d9df9dd8a5ab8dfb5\"><code>36240b6</code></a>\nShow the version in release workflow run names (<a\nhref=\"https://redirect.github.com/astral-sh/setup-uv/issues/1151\">#1151</a>)</li>\n<li><a\nhref=\"https://github.com/astral-sh/setup-uv/commit/18988916a6ca794fd3addec862875be864a940ea\"><code>1898891</code></a>\ndocs: update version references to v10.4.0 (<a\nhref=\"https://redirect.github.com/astral-sh/setup-uv/issues/1150\">#1150</a>)</li>\n<li>See full diff in <a\nhref=\"https://github.com/astral-sh/setup-uv/compare/1db35dd8eee11c5894872e0b383ae6c406cf738d...36300bab3f61b84e19f32b6bd26b7897f3c7e951\">compare\nview</a></li>\n</ul>\n</details>\n<br />\n\n\n[![Dependabot compatibility\nscore](https://dependabot-badges.githubapp.com/badges/compatibility_score?dependency-name=astral-sh/setup-uv&package-manager=github_actions&previous-version=10.4.0&new-version=10.4.2)](https://docs.github.com/en/github/managing-security-vulnerabilities/about-dependabot-security-updates#about-compatibility-scores)\n\nDependabot will resolve any conflicts with this PR as long as you don't\nalter it yourself. You can also trigger a rebase manually by commenting\n`@dependabot rebase`.\n\n[//]: # (dependabot-automerge-start)\n[//]: # (dependabot-automerge-end)\n\n---\n\n<details>\n<summary>Dependabot commands and options</summary>\n<br />\n\nYou can trigger Dependabot actions by commenting on this PR:\n- `@dependabot rebase` will rebase this PR\n- `@dependabot recreate` will recreate this PR, overwriting any edits\nthat have been made to it\n- `@dependabot show <dependency name> ignore conditions` will show all\nof the ignore conditions of the specified dependency\n- `@dependabot ignore this major version` will close this PR and stop\nDependabot creating any more for this major version (unless you reopen\nthe PR or upgrade to it yourself)\n- `@dependabot ignore this minor version` will close this PR and stop\nDependabot creating any more for this minor version (unless you reopen\nthe PR or upgrade to it yourself)\n- `@dependabot ignore this dependency` will close this PR and stop\nDependabot creating any more for this dependency (unless you reopen the\nPR or upgrade to it yourself)\n\n\n</details>\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-30T14:30:14Z",
+          "tree_id": "b6ce72c105459fcdf2cc06e62b3332f81b26c5b3",
+          "url": "https://github.com/awslabs/mountpoint-s3/commit/0249112a472d03866549c618360a5a4a35c0da88"
+        },
+        "date": 1798648842529,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "rand_read_4t_direct",
+            "value": 2408.77734375,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_4t_direct_small",
+            "value": 59.97265625,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_4t",
+            "value": 2402.8125,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_4t_small",
+            "value": 60.328125,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_direct",
+            "value": 2401.36328125,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_direct_small",
+            "value": 44.85546875,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read",
+            "value": 2397.2109375,
+            "unit": "MiB"
+          },
+          {
+            "name": "rand_read_small",
+            "value": 44.97265625,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_4t_direct",
+            "value": 2406.31640625,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_4t_direct_small",
+            "value": 56.2890625,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_4t",
+            "value": 2396.9296875,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_4t_small",
+            "value": 64.13671875,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_direct",
+            "value": 2406.828125,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_direct_small",
+            "value": 41.578125,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read",
+            "value": 2401.49609375,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_skip_17m",
+            "value": 2395.28515625,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_read_small",
+            "value": 41.85546875,
             "unit": "MiB"
           }
         ]
