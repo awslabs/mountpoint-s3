@@ -1,57 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797853150554,
+  "lastUpdate": 1798641583859,
   "repoUrl": "https://github.com/awslabs/mountpoint-s3",
   "entries": {
     "Throughput Benchmark - Peak Memory Usage (S3 Express One Zone, Incremental Upload, Memory-Limited)": [
-      {
-        "commit": {
-          "author": {
-            "email": "alexpax@amazon.co.uk",
-            "name": "Alessandro Passaro",
-            "username": "passaro"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": false,
-          "id": "a51612942fb0e301ee50177f85289772d47c30a3",
-          "message": "Update dependencies and replace humantime-serde with jiff (#2046)\n\n`cargo deny` fails on two new advisories:\n\n* RUSTSEC-2026-0544 (heap buffer overflow in zlib) affects `libz-sys`\n1.1.31, a build dependency through `built` and `git2`. Running `cargo\nupdate` moves it to 1.1.33, along with routine updates to other\ndependencies.\n* RUSTSEC-2026-0542 marks `humantime` as unmaintained, with no fixed\nversion. It was only used, through `humantime-serde`, to parse the\ndurations in the `s3io_benchmark` example configuration. The example now\nuses `jiff`, which parses the same duration strings (such as `100ms` or\n`1h 30m`) and ISO 8601 durations, but rejects days and weeks.\n\nRemove the ignore entry for RUSTSEC-2025-0141 from `deny.toml`, as\n`bincode` is no longer a dependency.\n\n### Does this change impact existing behavior?\n\nNo. Mountpoint is unchanged. The `s3io_benchmark` example no longer\naccepts durations in days or weeks.\n\n### Does this change need a changelog entry? Does it require a version\nchange?\n\nNo. Only `Cargo.lock`, a dev-dependency and an example change.\n\n---\n\nBy submitting this pull request, I confirm that my contribution is made\nunder the terms of the Apache 2.0 license and I agree to the terms of\nthe [Developer Certificate of Origin\n(DCO)](https://developercertificate.org/).\n\n---------\n\nSigned-off-by: Alessandro Passaro <alexpax@amazon.com>\nCo-authored-by: Alessandro Passaro <alexpax@amazon.com>",
-          "timestamp": "2026-11-17T14:07:54Z",
-          "tree_id": "fb2e1bec726a6cb00160171d83d121b3bf6bc394",
-          "url": "https://github.com/awslabs/mountpoint-s3/commit/a51612942fb0e301ee50177f85289772d47c30a3"
-        },
-        "date": 1794928111687,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "mix_1r4w",
-            "value": 459.71875,
-            "unit": "MiB"
-          },
-          {
-            "name": "mix_2r2w",
-            "value": 434.703125,
-            "unit": "MiB"
-          },
-          {
-            "name": "mix_4r1w",
-            "value": 439.32421875,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_write_direct",
-            "value": 406,
-            "unit": "MiB"
-          },
-          {
-            "name": "seq_write",
-            "value": 405.67578125,
-            "unit": "MiB"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -1469,6 +1420,55 @@ window.BENCHMARK_DATA = {
           {
             "name": "seq_write",
             "value": 404.80859375,
+            "unit": "MiB"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "alexpax@amazon.co.uk",
+            "name": "Alessandro Passaro",
+            "username": "passaro"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "14f1e4568448c0bc8fc485e60c0e455e5519aa0b",
+          "message": "Report the binary size on pull requests (#2093)\n\nReport the stripped size of `mount-s3` on every pull request.\n\n* Add a `binary-size` job that compares the stripped `mount-s3` of both\narchitectures with the latest release, in the job summary of every run.\n* On pull requests, also compare it with the base branch's latest build.\n* Comment on the pull request when the size changes by at least 1% from\nthe base branch.\n\nNote that size changes are only reported and do not fail the job.\n\nFor example, a pull request to `feature/sdk-m1` that adds 159 KiB gets\nthis table in its job summary:\n\n| Architecture | This build | `feature/sdk-m1` | Change from\n`feature/sdk-m1` | 1.25.0 | Change from 1.25.0 |\n|---|---|---|---|---|---|\n| x86_64 | 22.97 MiB | 22.82 MiB | +159.0 KiB (+0.68%) | 13.19 MiB |\n+9.78 MiB (+74.13%) |\n| aarch64 | 19.70 MiB | 19.57 MiB | +128.7 KiB (+0.64%) | 11.52 MiB |\n+8.18 MiB (+70.99%) |\n\nWith a change of at least 1%, the same table is posted as a comment. On\npushes, the table has the latest release's columns only, as for the\n1.26.0 commit on `main`:\n\n| Architecture | This build | 1.25.0 | Change from 1.25.0 |\n|---|---|---|---|\n| x86_64 | 13.17 MiB | 13.19 MiB | -29.5 KiB (-0.22%) |\n| aarch64 | 11.51 MiB | 11.52 MiB | -14.3 KiB (-0.12%) |\n\n### Does this change impact existing behavior?\n\nNo, CI only. Pull requests whose binary changes by at least 1% from the\nbase branch get a comment with the sizes.\n\n### Does this change need a changelog entry? Does it require a version\nchange?\n\nNo.\n\n---\n\nBy submitting this pull request, I confirm that my contribution is made\nunder the terms of the Apache 2.0 license and I agree to the terms of\nthe [Developer Certificate of Origin\n(DCO)](https://developercertificate.org/).\n\n---------\n\nSigned-off-by: Alessandro Passaro <alexpax@amazon.com>\nCo-authored-by: Alessandro Passaro <alexpax@amazon.com>",
+          "timestamp": "2026-12-30T13:40:11Z",
+          "tree_id": "c8d409be24e381c8472417d28edc4e82b187a673",
+          "url": "https://github.com/awslabs/mountpoint-s3/commit/14f1e4568448c0bc8fc485e60c0e455e5519aa0b"
+        },
+        "date": 1798641583779,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "mix_1r4w",
+            "value": 458.5,
+            "unit": "MiB"
+          },
+          {
+            "name": "mix_2r2w",
+            "value": 436.55859375,
+            "unit": "MiB"
+          },
+          {
+            "name": "mix_4r1w",
+            "value": 442.24609375,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_write_direct",
+            "value": 404.484375,
+            "unit": "MiB"
+          },
+          {
+            "name": "seq_write",
+            "value": 405.30078125,
             "unit": "MiB"
           }
         ]
