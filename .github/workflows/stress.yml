@@ -69,7 +69,7 @@ jobs:
             s3_endpoint_url: ${{ vars.S3_EXPRESS_ONE_ZONE_BENCH_ENDPOINT_URL }}
     steps:
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ vars.ACTIONS_BENCH_IAM_ROLE }}
           aws-region: ${{ vars.S3_BENCH_REGION }}
@@ -88,7 +88,7 @@ jobs:
           fuseVersion: 2
           libunwind: true
       - name: Set up Rust toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           # Allow warnings in `mountpoint-s3-fuser`.
           build-warnings: "warn"
