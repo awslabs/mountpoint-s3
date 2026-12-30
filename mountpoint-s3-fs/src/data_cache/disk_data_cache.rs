@@ -390,17 +390,24 @@ impl DiskDataCache {
         Ok(Some(bytes))
     }
 
+    /// Write a block to a temporary file in the directory of `path`, creating the directory if needed.
+    ///
+    /// Takes the usage lock, so the caller must not hold it.
     fn write_block(&self, path: impl AsRef<Path>, block: DiskBlock) -> DataCacheResult<(NamedTempFile, usize)> {
         let path = path.as_ref();
         let cache_path_for_key = path.parent().expect("path should include cache key in directory name");
-        fs::DirBuilder::new()
-            .mode(0o700)
-            .recursive(true)
-            .create(cache_path_for_key)?;
-
-        let mut temp_file = tempfile::Builder::new()
-            .permissions(fs::Permissions::from_mode(0o600))
-            .tempfile_in(cache_path_for_key)?;
+        let mut temp_file = {
+            // An eviction removes the directory if it is empty. Holding the usage lock until the
+            // temporary file exists prevents that from happening before the file is created.
+            let _usage = self.usage.as_ref().map(|usage| usage.lock().unwrap());
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .recursive(true)
+                .create(cache_path_for_key)?;
+            tempfile::Builder::new()
+                .permissions(fs::Permissions::from_mode(0o600))
+                .tempfile_in(cache_path_for_key)?
+        };
         trace!(
             key = block.header.s3_key,
             offset = block.header.block_offset,
@@ -492,6 +499,14 @@ impl DiskDataCache {
                 && remove_err.kind() != ErrorKind::NotFound
             {
                 warn!("unable to evict block: {:?}", remove_err);
+            }
+            // Removing the directory fails if it holds other blocks, or the temporary file of a put
+            // in progress.
+            let object_directory = path_to_remove.parent().expect("block path should have a parent");
+            if let Err(remove_err) = fs::remove_dir(object_directory)
+                && !matches!(remove_err.kind(), ErrorKind::DirectoryNotEmpty | ErrorKind::NotFound)
+            {
+                warn!("unable to remove directory of evicted block: {:?}", remove_err);
             }
         }
     }
@@ -1223,6 +1238,62 @@ mod tests {
         assert!(usage.entries.contains_key(&block_1), "block 1 should not be evicted");
     }
 
+    /// Returns the paths of the per-object directories in the cache.
+    fn object_directories(cache: &DiskDataCache) -> Vec<PathBuf> {
+        let root = cache.config.cache_directory.join(CACHE_VERSION);
+        let list = |dir: &Path| -> Vec<PathBuf> { fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect() };
+        list(&root).iter().flat_map(|prefix_dir| list(prefix_dir)).collect()
+    }
+
+    #[tokio::test]
+    async fn test_eviction_removes_empty_object_directories() {
+        const BLOCK_SIZE: usize = 1024;
+        const MAX_BLOCKS: usize = 3;
+        let cache_directory = tempfile::tempdir().unwrap();
+        let object = |i: usize| ObjectId::new(format!("key{i:03}"), ETag::for_tests());
+        let (cache, _) = cache_with_room_for_blocks(cache_directory.path(), &object(0), BLOCK_SIZE, MAX_BLOCKS);
+        let put = |cache_key: ObjectId, block_idx: u64| {
+            cache.put_block(
+                cache_key,
+                block_idx,
+                block_idx * BLOCK_SIZE as u64,
+                Bytes::from(vec![0u8; BLOCK_SIZE]).into(),
+                2 * BLOCK_SIZE,
+            )
+        };
+        let object_directory = |cache_key: &ObjectId| {
+            let block_path = cache.get_path_for_block_key(&DiskBlockKey::new(cache_key, 0));
+            block_path.parent().unwrap().to_owned()
+        };
+
+        // The first eviction removes one of the two blocks of object 0, so its directory stays.
+        put(object(0), 0).await.unwrap();
+        put(object(0), 1).await.unwrap();
+        put(object(1), 0).await.unwrap();
+        put(object(2), 0).await.unwrap();
+        assert!(object_directory(&object(0)).exists());
+        let block = cache
+            .get_block(&object(0), 1, BLOCK_SIZE as u64, 2 * BLOCK_SIZE, None)
+            .await
+            .unwrap();
+        assert!(block.is_some(), "the other block of object 0 should still be cached");
+
+        // Many more objects than the cache has room for.
+        for i in 3..100 {
+            put(object(i), 0).await.unwrap();
+        }
+        let mut directories = object_directories(&cache);
+        directories.sort();
+        let mut expected: Vec<_> = (100 - MAX_BLOCKS..100).map(|i| object_directory(&object(i))).collect();
+        expected.sort();
+        assert_eq!(directories, expected, "only cached objects should have a directory");
+
+        // An object whose directory was removed can be cached again.
+        put(object(0), 0).await.unwrap();
+        let block = cache.get_block(&object(0), 0, 0, 2 * BLOCK_SIZE, None).await.unwrap();
+        assert!(block.is_some());
+    }
+
     #[tokio::test]
     async fn test_block_that_cannot_fit_evicts_nothing() {
         const BLOCK_SIZE: usize = 1024;
@@ -1528,5 +1599,47 @@ mod tests {
         assert_eq!(usage.reserved, 0);
         assert_eq!(usage.entries.len(), MAX_BLOCKS);
         assert_eq!(usage.size, max_size);
+    }
+
+    /// Puts must not fail when another put evicts the last block of the same object, and so removes
+    /// the directory they are about to write to.
+    #[test]
+    fn test_concurrent_puts_and_evictions_of_the_same_objects() {
+        const BLOCK_SIZE: usize = 1024;
+        const NUM_THREADS: usize = 16;
+        // Every put in progress can reserve room for its block, so that no put fails.
+        const MAX_BLOCKS: usize = NUM_THREADS;
+        const NUM_OBJECTS: usize = MAX_BLOCKS + 4;
+        const NUM_PUTS: usize = 5000;
+        let cache_directory = tempfile::tempdir().unwrap();
+        let object = |i: usize| ObjectId::new(format!("key{i:03}"), ETag::for_tests());
+        let (cache, _) = cache_with_room_for_blocks(cache_directory.path(), &object(0), BLOCK_SIZE, MAX_BLOCKS);
+        let cache = Arc::new(cache);
+
+        let pool = ThreadPool::builder().pool_size(NUM_THREADS).create().unwrap();
+        let handles: Vec<_> = (0..NUM_PUTS)
+            .map(|i| {
+                let cache = cache.clone();
+                let cache_key = object(i % NUM_OBJECTS);
+                pool.spawn_with_handle(async move {
+                    cache
+                        .put_block(cache_key, 0, 0, Bytes::from(vec![0u8; BLOCK_SIZE]).into(), BLOCK_SIZE)
+                        .await
+                        .expect("put_block should succeed");
+                })
+                .unwrap()
+            })
+            .collect();
+        block_on(async move {
+            for handle in handles {
+                handle.await
+            }
+        });
+
+        let usage = cache.usage.as_ref().unwrap().lock().unwrap();
+        for block_key in usage.entries.keys() {
+            assert!(cache.get_path_for_block_key(block_key).exists());
+        }
+        assert_eq!(object_directories(&cache).len(), usage.entries.len());
     }
 }
