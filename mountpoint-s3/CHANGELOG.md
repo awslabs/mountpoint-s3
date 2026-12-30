@@ -28,7 +28,7 @@
 * Mountpoint sends at most as many metadata requests at once as it sends other S3 requests: one for each 0.4 Gbps of the target throughput (`--maximum-throughput-gbps`), and at least 10. Metadata requests have a limit of their own: they don't wait for reads and writes.
 * Changes in the `s3.request_*` metrics of the file system's metadata requests:
   * RenameObject requests are labelled `RenameObject`. They used to be labelled `PutObject`.
-  * The first-byte latency (`s3.request_first_byte_latency`) runs from handing the request to the HTTP client to receiving the response headers. It now includes connecting when no idle connection is available.
+  * The first-byte latency (`s3.request_first_byte_latency`) runs from handing the request to the HTTP client to receiving the response headers. It now includes sending the request and, when no idle connection is available, opening a connection with its TLS handshake.
   * The total latency (`s3.request_total_latency`) includes parsing the response, such as the listing of a ListObjectsV2 request.
 
 ## v1.26.0 (December 10, 2026)

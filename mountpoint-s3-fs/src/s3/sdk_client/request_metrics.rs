@@ -20,7 +20,8 @@ use mountpoint_s3_client::metrics::{
 /// the operation, such as `HeadObject`.
 ///
 /// * The first-byte latency runs from handing the request to the HTTP client to receiving the
-///   response headers. It includes connecting when the client has no idle connection to reuse.
+///   response headers. It includes opening a connection with its TLS handshake when the client has
+///   no idle connection to reuse.
 /// * The total latency of an attempt runs from its start, before the client resolves its
 ///   credentials and endpoint and signs it, to the start of the next attempt or the end of the
 ///   request. It includes reading and deserializing the response, except the body of a streaming
