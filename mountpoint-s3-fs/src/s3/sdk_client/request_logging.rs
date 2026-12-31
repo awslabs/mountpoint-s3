@@ -15,6 +15,7 @@ use aws_sdk_s3::operation::rename_object::{RenameObjectError, RenameObjectInput}
 use aws_smithy_runtime_api::client::interceptors::context::{Error as OperationError, Input};
 use aws_smithy_runtime_api::client::orchestrator::Metadata;
 use aws_smithy_types::config_bag::{Storable, StoreReplace};
+use percent_encoding::percent_decode_str;
 use tracing::Level;
 
 use crate::s3::REQUEST_LOG_TARGET;
@@ -284,7 +285,10 @@ impl Params {
             Self {
                 bucket: owned(input.bucket()),
                 key: owned(input.key()),
-                src_key: owned(input.rename_source()),
+                // S3 percent-decodes the rename source to get the source key.
+                src_key: input
+                    .rename_source()
+                    .map(|source| percent_decode_str(source).decode_utf8_lossy().into_owned()),
                 ..Default::default()
             }
         } else {
