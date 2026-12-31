@@ -16,6 +16,9 @@ jobs:
     name: "Create release"
     runs-on: ubuntu-latest
     if: ${{ github.ref == 'refs/heads/main' }}
+    outputs:
+      version: ${{ steps.push-tags.outputs.version }}
+      commit: ${{ steps.push-tags.outputs.commit }}
     steps:
     - name: Checkout main
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,8 +42,11 @@ jobs:
         git tag "mountpoint-s3-${VERSION}"
         git tag "v${VERSION}"
     - name: Push release tags
+      id: push-tags
       run: |
         git push origin "mountpoint-s3-${VERSION}" "v${VERSION}"
+        echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+        echo "commit=$(git rev-parse "mountpoint-s3-${VERSION}^{commit}")" >> "$GITHUB_OUTPUT"
     - uses: taiki-e/create-gh-release-action@045e5c0ed9c50cc1f96de7e891a09ad3daea245f # v1.12.0
       with:
         title: "mountpoint-s3 v$version"
@@ -76,3 +82,45 @@ jobs:
           done
         } > "${notes_file}"
         gh release edit "${tag}" --notes-file "${notes_file}"
+
+  request-release-build:
+    name: "Request release build"
+    needs: create-github-release
+    if: ${{ github.repository == 'awslabs/mountpoint-s3' }}
+    runs-on: ubuntu-latest
+    environment: release-build
+    permissions:
+      id-token: write
+    timeout-minutes: 25
+    steps:
+    - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+      with:
+        role-to-assume: ${{ secrets.RELEASE_BUILD_ROLE_ARN }}
+        aws-region: us-west-2
+        mask-aws-account-id: true
+    - name: Request release build
+      env:
+        STATE_MACHINE_ARN: ${{ secrets.RELEASE_BUILD_STATE_MACHINE_ARN }}
+        VERSION: ${{ needs.create-github-release.outputs.version }}
+        COMMIT: ${{ needs.create-github-release.outputs.commit }}
+      run: |
+        input=$(jq -cn --arg version "$VERSION" --arg commit "$COMMIT" --arg runId "$GITHUB_RUN_ID" \
+          '{version: $version, commit: $commit, runId: $runId}')
+        execution=$(aws stepfunctions start-execution --state-machine-arn "$STATE_MACHINE_ARN" \
+          --name "mountpoint-s3-${VERSION//./-}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+          --input "$input" --query executionArn --output text)
+        echo "::add-mask::${execution}"
+        for _ in $(seq 120); do
+          sleep 10
+          result=$(aws stepfunctions describe-execution --execution-arn "$execution" --output json)
+          status=$(jq -r .status <<< "$result")
+          case "$status" in
+            RUNNING) ;;
+            SUCCEEDED)
+              echo "Step function succeeded."
+              exit 0 ;;
+            *) echo "::error::Release build request ended ${status}."; exit 1 ;;
+          esac
+        done
+        echo "::error::Release build request still running after 20 minutes."
+        exit 1
