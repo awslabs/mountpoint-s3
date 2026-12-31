@@ -437,10 +437,6 @@ fn check_ca_bundle(pem: &[u8]) -> Result<(), String> {
 
 /// The endpoint URL to use: the one in `endpoint_config` or, if it has none, the value of
 /// `AWS_ENDPOINT_URL`, if set and valid Unicode.
-///
-/// A non-empty path gets a trailing `/`: with path-style addressing, the SDK's endpoint rules
-/// append the bucket to the endpoint's path without a separator (`/base` and `bucket` to
-/// `/basebucket`).
 fn endpoint_url(endpoint_config: &EndpointConfig) -> Result<Option<String>, SdkClientError> {
     let uri = match endpoint_config.get_endpoint() {
         Some(uri) => uri,
@@ -450,15 +446,11 @@ fn endpoint_url(endpoint_config: &EndpointConfig) -> Result<Option<String>, SdkC
             Err(_) => return Ok(None),
         },
     };
-    let mut url = uri
+    let url = uri
         .as_os_str()
         .to_str()
         .ok_or(SdkClientError::EndpointNotUtf8)?
         .to_owned();
-    let path = uri.path().as_encoded_bytes();
-    if !path.is_empty() && !path.ends_with(b"/") {
-        url.push('/');
-    }
     Ok(Some(url))
 }
 
