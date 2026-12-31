@@ -95,7 +95,11 @@ def parse_benchmark_file(file_path: str) -> float | None:
                 return to_gigabits_per_second(bytes=total_bytes, seconds=total_seconds)
 
             # FIO format
-            case {'jobs': [{'read': {'io_bytes': io_bytes, 'runtime': runtime_ms}}, *_]}:
+            case {'jobs': [{'read': {'io_bytes': io_bytes, 'runtime': runtime_ms}} as job, *_]}:
+                # FIO includes an empty read section for write-only workloads.
+                if io_bytes == 0 and 'write' in job and job['write']['io_bytes'] > 0:
+                    io_bytes = job['write']['io_bytes']
+                    runtime_ms = job['write']['runtime']
                 return to_gigabits_per_second(bytes=io_bytes, seconds=runtime_ms / 1000)
 
             # Unknown format
