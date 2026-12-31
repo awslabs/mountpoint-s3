@@ -1,12 +1,17 @@
-## Unreleased
+## Unreleased (SDK branch)
 
-* Re-export `Credentials`, `CredentialsOptions`, `CredentialsSource` and `CredentialsCallback` from `mountpoint-s3-crt` in `config`, to build a `CredentialsProvider` for `S3ClientAuthConfig::Provider` that sources credentials from Rust code.
-* Add `config::imds_credentials_provider`, an instance metadata (IMDS) credentials provider with its own event loop thread.
+### Breaking changes
+
 * `AWS_EC2_METADATA_DISABLED` disables instance metadata for `InstanceInfo` only when it is `true`, as in the AWS SDKs. Other values, such as `1`, no longer disable it.
-* `S3RequestError::NoSigningCredentials` is also the error when a delegate credentials provider fails a query that the client makes itself, as for S3 Express One Zone sessions. Its message no longer says to see the CRT debug logs.
 
-* Add `ThroughputMockClient::mock_bucket`, the bucket the client serves, to share its state with other in-memory views.
-* Add `config::INITIAL_RETRY_BACKOFF` (500 ms) and `config::MAX_RETRY_BACKOFF` (20 s), the backoff with which `S3CrtClient` retries failed requests.
+### Other changes
+
+* Add credentials providers whose credentials come from Rust code or from instance metadata:
+  * `config` re-exports `Credentials`, `CredentialsOptions`, `CredentialsSource` and `CredentialsCallback` from `mountpoint-s3-crt`, to build a `CredentialsProvider` for `S3ClientAuthConfig::Provider` that sources credentials from Rust code.
+  * `config::imds_credentials_provider` builds an instance metadata (IMDS) credentials provider with its own event loop thread.
+  * `S3RequestError::NoSigningCredentials` is also the error when a provider built from a `CredentialsSource` fails a query that the client makes itself, as for S3 Express One Zone sessions. Its message no longer says to see the CRT debug logs.
+
+## Unreleased
 
 ## v0.24.0 (December 10, 2026)
 
