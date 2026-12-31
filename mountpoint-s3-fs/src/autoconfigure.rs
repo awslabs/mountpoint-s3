@@ -57,13 +57,18 @@ pub fn get_region(instance_info: &InstanceInfo, region_override: Option<String>)
     Region::new_inferred(DEFAULT_REGION.to_owned())
 }
 
+/// The region set by the `AWS_REGION` environment variable. An empty value counts as unset, as in the
+/// CRT's credentials providers.
 fn env_region() -> Option<String> {
-    env::var_os("AWS_REGION").map(|val| val.to_string_lossy().into())
+    env::var_os("AWS_REGION")
+        .filter(|val| !val.is_empty())
+        .map(|val| val.to_string_lossy().into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rusty_fork::rusty_fork_test;
     use test_case::test_case;
 
     #[test_case("c4.large", None)] // We let "Moderate" fall through to default
@@ -78,5 +83,30 @@ mod tests {
     fn test_get_maximum_network_throughput(instance_type: &str, throughput: Option<f64>) {
         let actual = get_maximum_network_throughput(instance_type).ok();
         assert_eq!(actual, throughput);
+    }
+
+    // run with rusty_fork to avoid issues with other tests and their env variables.
+    rusty_fork_test! {
+        #[test]
+        fn test_get_region_uses_env_variable() {
+            // SAFETY: This test is run in a forked process, so won't affect any other concurrently running tests.
+            unsafe {
+                env::set_var("AWS_EC2_METADATA_DISABLED", "true");
+                env::set_var("AWS_REGION", "eu-west-1");
+            }
+
+            assert_eq!(get_region(&InstanceInfo::new(), None).as_str(), "eu-west-1");
+        }
+
+        #[test]
+        fn test_get_region_ignores_empty_env_variable() {
+            // SAFETY: This test is run in a forked process, so won't affect any other concurrently running tests.
+            unsafe {
+                env::set_var("AWS_EC2_METADATA_DISABLED", "true");
+                env::set_var("AWS_REGION", "");
+            }
+
+            assert_eq!(get_region(&InstanceInfo::new(), None).as_str(), "us-east-1");
+        }
     }
 }

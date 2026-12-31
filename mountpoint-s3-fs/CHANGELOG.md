@@ -1,4 +1,6 @@
-## Unreleased
+## Unreleased (v0.13.1)
+
+* `autoconfigure::get_region` now ignores an empty `AWS_REGION` environment variable. ([#2119](https://github.com/awslabs/mountpoint-s3/pull/2119))
 
 ## v0.13.0 (December 10, 2026)
 

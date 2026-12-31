@@ -1,4 +1,6 @@
-## Unreleased
+## Unreleased (v0.24.1)
+
+* `S3CrtClient` now ignores an empty `AWS_ENDPOINT_URL` environment variable. ([#2119](https://github.com/awslabs/mountpoint-s3/pull/2119))
 
 ## v0.24.0 (December 10, 2026)
 

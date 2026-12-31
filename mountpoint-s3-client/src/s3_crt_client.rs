@@ -556,8 +556,11 @@ impl S3CrtClientInner {
 
         let endpoint_config = match endpoint_config.get_endpoint() {
             None => {
-                // No explicit endpoint was configured, let's try the environment variable
-                if let Ok(aws_endpoint_url) = std::env::var("AWS_ENDPOINT_URL") {
+                // No explicit endpoint was configured, let's try the environment variable. An empty value
+                // counts as unset, as in the CRT's credentials providers.
+                if let Ok(aws_endpoint_url) = std::env::var("AWS_ENDPOINT_URL")
+                    && !aws_endpoint_url.is_empty()
+                {
                     debug!("using AWS_ENDPOINT_URL {}", aws_endpoint_url);
                     let env_uri = Uri::new_from_str(&allocator, &aws_endpoint_url)
                         .map_err(|e| EndpointError::InvalidUri(endpoint_config::InvalidUriError::CouldNotParse(e)))?;
@@ -1868,6 +1871,16 @@ mod tests {
             unsafe { std::env::set_var("AWS_ENDPOINT_URL", "https://s3.eu-west-1.amazonaws.com"); }
 
             assert_expected_host("s3.eu-west-1.amazonaws.com", endpoint_config);
+        }
+
+        #[test]
+        fn test_endpoint_ignores_empty_env_variable() {
+            let endpoint_config = EndpointConfig::new("us-east-1");
+
+            // SAFETY: This test is run in a forked process, so won't affect any other concurrently running tests.
+            unsafe { std::env::set_var("AWS_ENDPOINT_URL", ""); }
+
+            assert_expected_host("s3.us-east-1.amazonaws.com", endpoint_config);
         }
 
         #[test]
