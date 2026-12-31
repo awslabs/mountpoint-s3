@@ -60,6 +60,9 @@ pub struct S3FilesystemConfig {
     /// Algorithm used to compute additional checksums for uploads.
     /// `None` disables upload checksums.
     pub upload_checksum_algorithm: Option<UploadChecksumAlgorithm>,
+    /// Maximum independent reader streams per open file. Must be greater than zero.
+    /// Defaults to one shared stream; all streams use the process memory pool.
+    pub max_read_streams: usize,
     /// Prefetcher configuration
     pub prefetcher_config: PrefetcherConfig,
     /// Content type inference mode for uploaded objects
@@ -98,6 +101,7 @@ impl Default for S3FilesystemConfig {
             upload_checksum_algorithm: Some(UploadChecksumAlgorithm::Crc32c),
             content_type_detection: ContentTypeDetection::Disabled,
             prefetcher_config: Default::default(),
+            max_read_streams: 1,
             max_background_fuse_requests: None,
             read_only: false,
             max_upload_parts: MAX_S3_MULTIPART_UPLOAD_PARTS,

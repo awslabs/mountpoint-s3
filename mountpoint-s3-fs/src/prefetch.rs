@@ -1,3 +1,5 @@
+// Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
 //! This module implements a prefetcher for GetObject requests.
 //!
 //! It works by relying on the CRT's flow-control window feature. The prefetcher creates a single
@@ -42,7 +44,7 @@ use tracing::trace;
 use crate::checksums::{ChecksummedBytes, IntegrityError};
 use crate::data_cache::DataCache;
 use crate::fs::error_metadata::{ErrorMetadata, MOUNTPOINT_ERROR_CLIENT};
-use crate::metrics::defs::FUSE_CACHE_HIT;
+use crate::metrics::defs::{FUSE_CACHE_HIT, PREFETCH_RESET_STATE};
 use crate::object::ObjectId;
 
 mod backpressure_controller;
@@ -134,12 +136,10 @@ impl Default for PrefetcherConfig {
         Self {
             max_read_window_size: determine_max_read_size(),
             sequential_prefetch_multiplier: 2,
-            // We want these large enough to tolerate a single out-of-order Linux readahead, which
-            // is at most 256KiB backwards and then 512KiB forwards. For forwards seeks, we're also
-            // making a guess about where the optimal cut-off point is before it would be faster to
-            // just start a new request instead.
             max_forward_seek_wait_distance: 16 * 1024 * 1024,
-            max_backward_seek_distance: 1 * 1024 * 1024,
+            // Keep delayed fault pages behind two 1 MiB Linux read-ahead requests. These
+            // buffers remain reclaimable by the process memory limiter.
+            max_backward_seek_distance: 4 * 1024 * 1024,
             initial_request_size: INITIAL_REQUEST_SIZE,
         }
     }
@@ -311,30 +311,41 @@ where
         let max_preferred_part_size = 1024 * 1024;
         self.preferred_part_size = self.preferred_part_size.max(length).min(max_preferred_part_size);
 
-        // Try to use the current cursor, if present. Allows for limited non sequential reads.
-        if let Some(ref mut cursor) = self.cursor
-            && let Some(result) = cursor.try_read(offset, length).await?
-        {
-            Ok(result)
-        } else {
-            // Otherwise, create a new cursor at `offset` and read from it.
-            // Drop the stale cursor first to cancel its inflight requests and release its buffers.
-            self.cursor = None;
-            let (cursor, result) = self.read_from_new_cursor(offset, length).await?;
-            self.cursor = Some(cursor);
-            Ok(result)
+        if let Some(cursor) = &self.cursor {
+            if let Some(result) = cursor.try_read(offset, length).await? {
+                return Ok(result);
+            }
+            if let Some(current) = cursor.current_offset().await {
+                // Linux can deliver read-ahead before the fault page that triggered it. If
+                // that page predates this stream (or its retained bytes were reclaimed),
+                // fetch it independently without throwing away useful forward prefetch.
+                if offset < current
+                    && current - offset <= self.config.max_backward_seek_distance
+                    && length as u64 <= current - offset
+                {
+                    let range = RequestRange::new(self.size as usize, offset, length);
+                    let (_, result) = self.read_from_new_cursor(range, length).await?;
+                    return Ok(result);
+                }
+                metrics::counter!(PREFETCH_RESET_STATE).increment(1);
+            }
         }
+        // Release stale buffers before requesting their replacement.
+        self.cursor = None;
+        let range = RequestRange::new(self.size as usize, offset, self.size as usize);
+        let (cursor, result) = self.read_from_new_cursor(range, length).await?;
+        self.cursor = Some(cursor);
+        Ok(result)
     }
 
     /// Create a new [`Cursor`] and start reading from it.
-    /// The new cursor starts a backpressure GetObject request with a range from current offset
-    /// to the end of the file.
+    /// The range limits speculative reads, including for a temporary backward-read cursor.
     async fn read_from_new_cursor(
         &self,
-        offset: u64,
+        range: RequestRange,
         initial_read_length: usize,
     ) -> Result<(Cursor<Client>, (ChecksummedBytes, bool)), PrefetchReadError<Client::ClientError>> {
-        let object_size = self.size as usize;
+        let offset = range.start();
         let client = self.part_stream.client();
 
         // Validate backpressure preconditions: client must have backpressure enabled
@@ -350,7 +361,7 @@ where
             cursor_state: cursor_handle.state(),
             bucket: self.bucket.clone(),
             object_id: self.object_id.clone(),
-            range: RequestRange::new(object_size, offset, object_size),
+            range,
             read_part_size: client.read_part_size(),
             preferred_part_size: self.preferred_part_size,
             initial_request_size: self.config.initial_request_size,
@@ -450,6 +461,55 @@ mod tests {
             }
         };
         builder.build(runtime, pool, prefetcher_config)
+    }
+
+    #[test]
+    fn delayed_mmap_faults_preserve_forward_prefetch() {
+        use mountpoint_s3_client::mock_client::Operation;
+        const PAGE: usize = 4096;
+        const SIZE: usize = 32 * MB;
+        let client = Arc::new(
+            MockClient::config()
+                .bucket("test-bucket")
+                .part_size(MB)
+                .enable_backpressure(true)
+                .initial_read_window_size(MB)
+                .build(),
+        );
+        client.add_object("hello", MockObject::ramp(0xaa, SIZE, ETag::for_tests()));
+        let gets = client.new_counter(Operation::GetObject);
+        let prefetcher = build_prefetcher(
+            client.clone(),
+            PrefetcherType::Default,
+            PrefetcherConfig {
+                max_read_window_size: 8 * MB,
+                ..Default::default()
+            },
+        );
+        let mut request = prefetcher.prefetch(
+            "test-bucket".to_owned(),
+            ObjectId::new("hello".to_owned(), ETag::for_tests()),
+            SIZE as u64,
+        );
+        block_on(async {
+            // The fault page is before the first bytes ever read by the forward stream.
+            for (offset, length) in [(PAGE, MB), (MB + PAGE, MB)] {
+                let bytes = request.read(offset as u64, length).await.unwrap().into_bytes().unwrap();
+                assert_eq!(&bytes[..], &ramp_bytes(0xaa + offset, length)[..]);
+            }
+            let id = request.cursor.as_ref().unwrap().cursor_id();
+            for round in 0..8 {
+                let offset = round * MB;
+                let bytes = request.read(offset as u64, PAGE).await.unwrap().into_bytes().unwrap();
+                assert_eq!(&bytes[..], &ramp_bytes(0xaa + offset, PAGE)[..]);
+                let offset = (round + 2) * MB + PAGE;
+                let bytes = request.read(offset as u64, MB).await.unwrap().into_bytes().unwrap();
+                assert_eq!(&bytes[..], &ramp_bytes(0xaa + offset, MB)[..]);
+                assert_eq!(request.cursor.as_ref().unwrap().cursor_id(), id);
+            }
+        });
+        // Two GETs for the forward stream, one for the initial fault page preceding it.
+        assert_eq!(gets.count(), 3);
     }
 
     fn run_sequential_read_test(prefetcher_type: PrefetcherType, size: u64, read_size: usize, test_config: TestConfig) {

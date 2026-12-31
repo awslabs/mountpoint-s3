@@ -1,3 +1,5 @@
+// Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
 use std::str::FromStr as _;
 
 use mountpoint_s3_client::ObjectClient;
@@ -8,8 +10,8 @@ use crate::fs::InodeError;
 use crate::memory::WriteHandleSlot;
 use crate::metablock::{Lookup, Metablock, NewHandle, PendingUploadHook, ReadWriteMode, S3Location};
 use crate::object::ObjectId;
-use crate::prefetch::PrefetchGetObject;
-use crate::sync::{Arc, AsyncMutex};
+use crate::prefetch::{PrefetchGetObject, Prefetcher};
+use crate::sync::{Arc, AsyncMutex, AsyncRwLock};
 use crate::upload::{AppendUploadRequest, UploadError, UploadRequest};
 
 use super::{Errno, Error, INodeNo, OpenFlags, S3Filesystem, ToErrno};
@@ -22,6 +24,8 @@ where
     pub ino: INodeNo,
     pub location: S3Location,
     pub state: AsyncMutex<FileHandleState<Client>>,
+    /// Readers share this lock; flush and release wait for all reads to finish.
+    pub lifecycle: AsyncRwLock<()>,
     /// Process that created the handle
     pub open_pid: u32,
 }
@@ -48,11 +52,67 @@ where
             location: lookup.try_into_s3_location()?,
             open_pid: pid,
             state: AsyncMutex::new(state),
+            lifecycle: AsyncRwLock::new(()),
         })
     }
 
     pub fn file_name(&self) -> &str {
         self.location.name()
+    }
+}
+
+/// Independent reader streams on one open file. FUSE's pid is the caller's thread ID.
+/// The object identity and size are fixed at open, including across stream eviction.
+#[derive(Debug)]
+pub struct ReadStreams<Client: ObjectClient + Clone + Send + Sync + 'static> {
+    bucket: String,
+    object_id: ObjectId,
+    object_size: u64,
+    capacity: usize,
+    streams: Vec<(u32, Arc<AsyncMutex<PrefetchGetObject<Client>>>)>,
+}
+
+impl<Client: ObjectClient + Clone + Send + Sync + 'static> ReadStreams<Client> {
+    fn new(bucket: String, object_id: ObjectId, object_size: u64, capacity: usize) -> Self {
+        assert!(capacity > 0);
+        Self {
+            bucket,
+            object_id,
+            object_size,
+            capacity,
+            streams: Vec::new(),
+        }
+    }
+
+    /// Retain at most `capacity` streams. Outstanding reads pin their streams, so eviction
+    /// cannot cancel them.
+    pub fn get(&mut self, pid: u32, prefetcher: &Prefetcher<Client>) -> Arc<AsyncMutex<PrefetchGetObject<Client>>> {
+        let streams = &mut self.streams;
+        if self.capacity == 1 && !streams.is_empty() {
+            return streams[0].1.clone();
+        }
+        if let Some(index) = streams.iter().position(|(reader, _)| *reader == pid) {
+            let stream = streams.remove(index);
+            let request = stream.1.clone();
+            streams.push(stream);
+            return request;
+        }
+        if streams.len() == self.capacity {
+            if let Some(index) = streams.iter().position(|(_, request)| Arc::strong_count(request) == 1) {
+                streams.remove(index);
+            } else {
+                // All slots are in use. Share an existing stream rather than exceeding the
+                // bound; its mutex serializes access and the prefetcher handles offset changes.
+                return streams[0].1.clone();
+            }
+        }
+        let request = Arc::new(AsyncMutex::new(prefetcher.prefetch(
+            self.bucket.clone(),
+            self.object_id.clone(),
+            self.object_size,
+        )));
+        streams.push((pid, request.clone()));
+        request
     }
 }
 
@@ -63,7 +123,7 @@ where
 {
     /// The file handle has been assigned as a read handle
     Read {
-        request: PrefetchGetObject<Client>,
+        request: ReadStreams<Client>,
         /// Set to true when `flush` called on the handle, and unset on a `read`
         flushed: bool,
     },
@@ -104,7 +164,7 @@ where
                     Some(etag) => ETag::from_str(etag).expect("E-Tag should be set"),
                 };
                 let object_id = ObjectId::new(full_key.into(), etag);
-                let request = fs.prefetcher.prefetch(bucket.to_string(), object_id, object_size);
+                let request = ReadStreams::new(bucket.to_string(), object_id, object_size, fs.config.max_read_streams);
                 let handle = FileHandleState::Read {
                     request,
                     flushed: false,

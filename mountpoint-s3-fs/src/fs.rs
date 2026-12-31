@@ -1,3 +1,5 @@
+// Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
 //! FUSE file system types and operations, not tied to the _fuser_ library bindings.
 
 use std::collections::HashMap;
@@ -430,8 +432,24 @@ where
         fh: fuser::FileHandle,
         offset: u64,
         size: u32,
+        flags: i32,
+        lock: Option<LockOwner>,
+    ) -> Result<Bytes, Error> {
+        self.read_with_reader(ino, fh, offset, size, flags, lock, 0).await
+    }
+
+    /// Read using a caller thread ID to retain independent prefetch streams.
+    /// Callers without an ID can use [`Self::read`], which shares reader zero.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn read_with_reader(
+        &self,
+        ino: INodeNo,
+        fh: fuser::FileHandle,
+        offset: u64,
+        size: u32,
         _flags: i32,
         _lock: Option<LockOwner>,
+        pid: u32,
     ) -> Result<Bytes, Error> {
         trace!(
             "fs:read with ino {:?} fh {:?} offset {:?} size {:?}",
@@ -454,12 +472,13 @@ where
         };
         logging::record_name(handle.file_name());
 
+        // Flush and release wait for this read, but another reader can acquire its own stream.
+        let _lifecycle = handle.lifecycle.read().await;
         let mut state = handle.state.lock().await;
-        let (request, flushed) = match &mut *state {
+        let (streams, flushed) = match &mut *state {
             FileHandleState::Read { request, flushed } => (request, flushed),
             FileHandleState::Write { .. } => return Err(err!(Errno::EBADF, "file handle is not open for reads")),
         };
-
         // If the handle has been flushed, check if it has been overridden by a newer handle opened for the inode.
         // If still valid, mark it as not-flushed before starting to read, blocking any future opens from taking over the active reading
         if *flushed {
@@ -475,7 +494,11 @@ where
             }
             *flushed = false;
         }
+        let request = streams.get(pid, &self.prefetcher);
+        drop(state);
         request
+            .lock()
+            .await
             .read(offset, size as usize)
             .await?
             .into_bytes()
@@ -553,6 +576,7 @@ where
         logging::record_name(handle.file_name());
 
         let len = {
+            let _lifecycle = handle.lifecycle.write().await;
             let mut state = handle.state.lock().await;
             let (request, flushed) = match &mut *state {
                 FileHandleState::Read { .. } => return Err(err!(Errno::EBADF, "file handle is not open for writes")),
@@ -656,6 +680,7 @@ where
             }
         };
         logging::record_name(file_handle.file_name());
+        let _lifecycle = file_handle.lifecycle.write().await;
         let mut state = file_handle.state.lock().await;
         match &mut *state {
             FileHandleState::Read { .. } => {
@@ -711,6 +736,7 @@ where
             }
         };
         logging::record_name(file_handle.file_name());
+        let _lifecycle = file_handle.lifecycle.write().await;
         let mut state = file_handle.state.lock().await;
         match &mut *state {
             FileHandleState::Read { flushed, .. } => {
@@ -748,6 +774,7 @@ where
         };
         logging::record_name(file_handle.file_name());
 
+        let _lifecycle = file_handle.lifecycle.write().await;
         match &*file_handle.state.lock().await {
             FileHandleState::Read { .. } => {
                 metrics::gauge!("fs.current_handles", "type" => "read").decrement(1.0);
@@ -882,6 +909,108 @@ mod tests {
     use mountpoint_s3_client::types::{ETag, GetObjectParams, HeadObjectParams};
     use std::pin::pin;
     use test_case::{test_case, test_matrix};
+
+    #[tokio::test]
+    async fn independent_readers_progress_while_another_reader_waits() {
+        use futures::{pin_mut, poll};
+        use std::task::Poll;
+
+        let fs = setup_mock_fs_with_config(
+            "parallel",
+            S3FilesystemConfig {
+                max_read_streams: 2,
+                ..Default::default()
+            },
+        );
+        let dir = fs.lookup(INodeNo::ROOT, "dir1".as_ref()).await.unwrap();
+        let file = fs.lookup(dir.attr.ino, "parallel1.txt".as_ref()).await.unwrap();
+        let ino = file.attr.ino;
+        let fh = fs.open(ino, OpenFlags::empty(), 1).await.unwrap().fh;
+        let handle = fs.file_handles.read().await.get(&fh).unwrap().clone();
+        let stream = {
+            let mut state = handle.state.lock().await;
+            let FileHandleState::Read { request, .. } = &mut *state else {
+                panic!("read handle expected")
+            };
+            request.get(1, &fs.prefetcher)
+        };
+        let blocked = stream.lock().await;
+        let first = fs.read_with_reader(ino, fh, 0, 15, 0, None, 1);
+        pin_mut!(first);
+        assert!(matches!(poll!(&mut first), Poll::Pending));
+        // Reader one holds the lifecycle lock while waiting for its own stream. Reader two
+        // must still complete through the real filesystem read path.
+        let second = tokio::time::timeout(Duration::from_secs(5), fs.read_with_reader(ino, fh, 0, 15, 0, None, 2))
+            .await
+            .expect("independent reader blocked")
+            .unwrap();
+        assert_eq!(&second[..], &[0xa1; 15]);
+        let flush = fs.flush(ino, fh, LockOwner(0), 1);
+        pin_mut!(flush);
+        assert!(
+            matches!(poll!(&mut flush), Poll::Pending),
+            "flush must wait for in-flight reads"
+        );
+        drop(blocked);
+        assert_eq!(&first.await.unwrap()[..], &[0xa1; 15]);
+        flush.await.unwrap();
+        assert_eq!(
+            &fs.read_with_reader(ino, fh, 0, 15, 0, None, 2).await.unwrap()[..],
+            &[0xa1; 15]
+        );
+        fs.release(ino, fh, 0, None, true).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn default_configuration_reuses_one_stream_across_reader_ids() {
+        let fs = setup_mock_fs_with_config("single", Default::default());
+        let dir = fs.lookup(INodeNo::ROOT, "dir1".as_ref()).await.unwrap();
+        let file = fs.lookup(dir.attr.ino, "single1.txt".as_ref()).await.unwrap();
+        let fh = fs.open(file.attr.ino, OpenFlags::empty(), 1).await.unwrap().fh;
+        let handle = fs.file_handles.read().await.get(&fh).unwrap().clone();
+        let mut state = handle.state.lock().await;
+        let FileHandleState::Read { request, .. } = &mut *state else {
+            panic!("read handle expected")
+        };
+        let first = request.get(1, &fs.prefetcher);
+        assert!(Arc::ptr_eq(&first, &request.get(2, &fs.prefetcher)));
+        assert!(Arc::ptr_eq(&first, &request.get(0, &fs.prefetcher)));
+    }
+
+    #[tokio::test]
+    async fn reader_streams_reuse_idle_slots_without_evicting_active_reads() {
+        let fs = setup_mock_fs_with_config(
+            "streams",
+            S3FilesystemConfig {
+                max_read_streams: 2,
+                ..Default::default()
+            },
+        );
+        let dir = fs.lookup(INodeNo::ROOT, "dir1".as_ref()).await.unwrap();
+        let file = fs.lookup(dir.attr.ino, "streams1.txt".as_ref()).await.unwrap();
+        let fh = fs.open(file.attr.ino, OpenFlags::empty(), 1).await.unwrap().fh;
+        let handle = fs.file_handles.read().await.get(&fh).unwrap().clone();
+        let mut state = handle.state.lock().await;
+        let FileHandleState::Read { request, .. } = &mut *state else {
+            panic!("read handle expected")
+        };
+        let first = request.get(1, &fs.prefetcher);
+        let second = request.get(2, &fs.prefetcher);
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert!(Arc::ptr_eq(&first, &request.get(1, &fs.prefetcher)));
+        let overflow = request.get(3, &fs.prefetcher);
+        assert!(Arc::ptr_eq(&overflow, &first) || Arc::ptr_eq(&overflow, &second));
+        drop(overflow);
+        let old_second = Arc::downgrade(&second);
+        drop(second);
+        let third = request.get(3, &fs.prefetcher);
+        assert!(
+            old_second.upgrade().is_none(),
+            "idle stream must be evicted before replacement"
+        );
+        assert!(!Arc::ptr_eq(&first, &third));
+        assert!(Arc::ptr_eq(&first, &request.get(1, &fs.prefetcher)));
+    }
 
     #[tokio::test]
     async fn test_open_with_corrupted_sse() {

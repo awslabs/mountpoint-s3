@@ -1,4 +1,6 @@
-## Unreleased
+## Unreleased (v0.14.0)
+
+* Add `S3FilesystemConfig::max_read_streams` and `S3Filesystem::read_with_reader` for bounded per-caller prefetch streams. Existing `read` callers continue to share reader zero. Preserve forward prefetch across nearby backward reads and isolate disk-cache writes with bounded asynchronous backpressure. Addresses [#1886](https://github.com/awslabs/mountpoint-s3/issues/1886).
 
 ## v0.13.0 (December 10, 2026)
 
