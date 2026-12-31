@@ -285,17 +285,15 @@ For more about the memory target, see [Mountpoint's configuration documentation]
 
 ## Throttling Errors
 
-When looking at the logs, throttling errors will appear as failed requests with `http_status=503` or `http_status=429`. For example:
+When looking at the logs, throttling errors will appear as failed requests with `http_status=503` or `http_status=429`.
+Mountpoint logs a request that fails after its retries at WARN level. For example:
 
 ```
-[WARN] lookup{req=20094 ino=109 name="***"}:
-list_objects{id=16589 bucket=*** continued=false delimiter=/ max_keys=1 prefix=***}: mountpoint_s3_client::s3_crt_client:
-request failed request_type=Default http_status=503 range=None duration=426.995805ms ttfb=Some(7.681499ms) request_id=***
-
-[WARN] open{req=20158 ino=1706 pid=1759}:
-list_objects{id=16643 bucket=*** continued=false delimiter=/ max_keys=1 prefix=***}: mountpoint_s3_client::s3_crt_client:
-request failed request_type=Default http_status=503 range=None duration=314.021865ms ttfb=Some(8.180981ms) request_id=***
+[WARN] lookup{req=20094 ino=109 name="***" pid=1759}: mountpoint_s3_fs::s3::request:
+S3 request failed id=16589 operation=ListObjectsV2 bucket="***" prefix="***" delimiter="/" max_keys=1 continued=false attempts=10 duration=41.623870184s http_status=503 error_code=SlowDown request_id=*** extended_request_id=*** error=Please reduce your request rate.
 ```
+
+With `--debug`, Mountpoint also logs each attempt that fails and is retried.
 
 The 503 or 429 status codes means the request limits have been exceeded.
 Mountpoint itself does not do any throttling. These errors are returned from S3 or from dependent services, like STS which is used to provide credentials.

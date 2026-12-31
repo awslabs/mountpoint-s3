@@ -90,10 +90,10 @@ Mountpoint emits the following metrics:
 | `fuse.request_errors` | Counter | `fuse_request` (read, write, etc.) | Number of FUSE request errors |
 | `fuse.request_latency` | Histogram | `fuse_request` (read, write, etc.) | Time to process a FUSE request |
 | `process.memory_usage` | Gauge | | Memory usage (RSS) of the Mountpoint process |
-| `s3.request_count` | Counter | `s3_request` (GetObject, PutObject, etc.) | Number of S3 requests |
-| `s3.request_errors` | Counter | `s3_request` (GetObject, PutObject, etc.)<br>`http_status` (403, 404, etc.) | Number of S3 request errors |
-| `s3.request_first_byte_latency` | Histogram | `s3_request` (GetObject, PutObject, etc.) | Time from initiation of an S3 request until the first byte is received |
-| `s3.request_total_latency` | Histogram | `s3_request` (GetObject, PutObject, etc.) | Time from initiation of an S3 request until the response is received |
+| `s3.request_count` | Counter | `s3_request` (GetObject, HeadObject, ListObjectsV2, PutObject, RenameObject, etc.) | Number of S3 requests. A request that is retried counts once for each attempt |
+| `s3.request_errors` | Counter | `s3_request` (GetObject, HeadObject, etc.)<br>`http_status` (403, 404, 503, etc., or -1 for a request without a response) | Number of S3 requests that failed, with an HTTP status other than 2xx or without a response, for example because the connection failed. Requests that Mountpoint cancels before they get a response are not counted |
+| `s3.request_first_byte_latency` | Histogram | `s3_request` (GetObject, HeadObject, etc.) | Time from sending an S3 request until the first byte of the response is received |
+| `s3.request_total_latency` | Histogram | `s3_request` (GetObject, HeadObject, etc.) | Time from the start of an S3 request until its whole response is received |
 | `experimental.cache.evict_latency` | Histogram | `cache` | Time to evict data from [data cache](CONFIGURATION.md#data-cache) |
 | `experimental.cache.get_latency` | Histogram | `cache` | Time to retrieve from [data cache](CONFIGURATION.md#data-cache) |
 | `experimental.cache.put_latency` | Histogram | `cache` | Time to store in [date cache](CONFIGURATION.md#data-cache) |
@@ -109,6 +109,15 @@ Mountpoint emits the following metrics:
 
 > [!NOTE]
 > Metrics prefixed with `experimental.` may change or be removed in future versions.
+
+> [!NOTE]
+> Mountpoint sends the file system's metadata requests (HeadObject, ListObjectsV2, DeleteObject and RenameObject) with the AWS SDK for Rust.
+> It sends its other requests, such as GetObject and PutObject, with the AWS Common Runtime (CRT).
+> The `s3.request_*` metrics cover both.
+> For metadata requests, the first-byte latency runs from handing the request to the HTTP client to receiving the response headers. It includes sending the request and, when no idle connection is available, opening a connection with its TLS handshake.
+> For the other requests, it runs from sending the last byte of the request to receiving the first byte of the response.
+> The total latency of an attempt that is retried includes the delay before the retry.
+> The requests that create S3 Express One Zone sessions (CreateSession) are not included.
 
 ### Sample dashboard
 
