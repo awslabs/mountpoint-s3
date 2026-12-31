@@ -11,7 +11,7 @@ use mountpoint_s3_fs::content_type::ContentTypeDetection;
 use mountpoint_s3_fs::data_cache::{CacheLimit, DataCacheConfig, DiskDataCacheConfig, ExpressDataCacheConfig};
 use mountpoint_s3_fs::fs::{CacheConfig, ServerSideEncryption, TimeToLive, UploadChecksumAlgorithm};
 use mountpoint_s3_fs::fuse::config::{FuseOptions, FuseSessionConfig, MountPoint};
-use mountpoint_s3_fs::logging::{LoggingConfig, MOUNTPOINT_LOG_TARGET, prepare_log_file_name};
+use mountpoint_s3_fs::logging::{LoggingConfig, MOUNTPOINT_LOG_TARGETS, prepare_log_file_name};
 use mountpoint_s3_fs::memory::{MINIMUM_MEM_LIMIT, effective_total_memory};
 use mountpoint_s3_fs::s3::config::{AuthConfig, ClientConfig, MemoryLimitSetting, PartConfig, TargetThroughputSetting};
 use mountpoint_s3_fs::s3::{Bucket, Prefix, S3Path, S3PathError, S3Personality};
@@ -705,7 +705,9 @@ impl CliArgs {
         } else {
             let mut filter = String::from(if self.debug_s3_client { "debug" } else { "warn" });
             let mountpoint_verbosity = if self.debug { "debug" } else { "info" };
-            filter.push_str(&format!(",{MOUNTPOINT_LOG_TARGET}={mountpoint_verbosity}"));
+            for target in MOUNTPOINT_LOG_TARGETS {
+                filter.push_str(&format!(",{target}={mountpoint_verbosity}"));
+            }
             let crt_verbosity = if self.debug_s3_client { "debug" } else { "off" };
             filter.push_str(&format!(",{AWSCRT_LOG_TARGET}={crt_verbosity}"));
             // Only turn off metrics if neither --log-metrics nor --debug is set.
@@ -968,10 +970,10 @@ mod tests {
         }
     }
 
-    #[test_case(&[], "warn,mountpoint_s3=info,awscrt=off,mountpoint_s3_fs::metrics=off"; "default")]
-    #[test_case(&["--debug"], "warn,mountpoint_s3=debug,awscrt=off"; "debug")]
-    #[test_case(&["--debug-s3-client"], "debug,mountpoint_s3=info,awscrt=debug,mountpoint_s3_fs::metrics=off"; "debug s3 client")]
-    #[test_case(&["--debug-crt"], "debug,mountpoint_s3=info,awscrt=debug,mountpoint_s3_fs::metrics=off"; "debug crt")]
+    #[test_case(&[], "warn,mountpoint_s3=info,fuser=info,awscrt=off,mountpoint_s3_fs::metrics=off"; "default")]
+    #[test_case(&["--debug"], "warn,mountpoint_s3=debug,fuser=debug,awscrt=off"; "debug")]
+    #[test_case(&["--debug-s3-client"], "debug,mountpoint_s3=info,fuser=info,awscrt=debug,mountpoint_s3_fs::metrics=off"; "debug s3 client")]
+    #[test_case(&["--debug-crt"], "debug,mountpoint_s3=info,fuser=info,awscrt=debug,mountpoint_s3_fs::metrics=off"; "debug crt")]
     fn test_log_filter(flags: &[&str], expected_filter: &str) {
         let args = ["mount-s3", "bucket", "test/location"].iter().chain(flags);
         let filter = CliArgs::try_parse_from(args)

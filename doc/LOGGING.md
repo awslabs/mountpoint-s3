@@ -56,9 +56,9 @@ Mountpoint allows changing logging verbosity dynamically at runtime using `SIGUS
 
 Mountpoint toggles between the following verbosity levels each time it receives a `SIGUSR2` signal:
   1. Default logging verbosity (i.e., the one configured using `--debug`, `--debug-s3-client`, or `MOUNTPOINT_LOG` environment variable)
-  2. Debug logging for Mountpoint (i.e., `warn,mountpoint_s3=debug,awscrt=off`)
+  2. Debug logging for Mountpoint (i.e., `warn,mountpoint_s3=debug,fuser=debug,awscrt=off`)
   3. Debug logging for all (i.e., `debug,awscrt=debug`)
-  4. Trace logging for Mountpoint (i.e., `warn,mountpoint_s3=trace,awscrt=off`)
+  4. Trace logging for Mountpoint (i.e., `warn,mountpoint_s3=trace,fuser=trace,awscrt=off`)
   5. Trace logging for all (i.e., `trace,awscrt=trace`)
 
 Note that increasing logging verbosity might affect runtime performance and cause more more log entries to be generated. Caution must be taken before using this feature in a production workload.

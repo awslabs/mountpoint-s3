@@ -35,7 +35,7 @@
 * `SdkClientConfig::user_agent` sets the `User-Agent` header of the requests that the client built by `build_sdk_client` sends, except its S3 Express One Zone `CreateSession` requests. Without it, the client sends the user agent of `UserAgent::new(None)`, as the CRT client does. `ClientConfig::create_clients` gives both clients the user agent in `ClientConfig::user_agent`.
 
 * The client built by `build_sdk_client` logs each S3 request under the target `mountpoint_s3_fs::s3::request` (`s3::REQUEST_LOG_TARGET`): a failed request at WARN (HTTP 404 at DEBUG), with its HTTP status, request ids and error; at DEBUG, also when each request starts, finishes or is canceled and when one of its attempts fails and is retried. Successful requests log nothing above DEBUG. Each line has a request number and the operation's name, such as `HeadObject`. The lines of HeadObject, ListObjectsV2, DeleteObject and RenameObject requests also have the bucket and the key or the listing's parameters. A failed one of these requests also logs its S3 error code. Its S3 Express One Zone `CreateSession` requests aren't logged.
-* Add `logging::MOUNTPOINT_LOG_TARGET`, the prefix of the log targets of Mountpoint's crates.
+* Add `logging::MOUNTPOINT_LOG_TARGETS`, the prefixes of the log targets of Mountpoint's crates and of its FUSE library.
 
 ## v0.13.0 (December 10, 2026)
 
