@@ -1,5 +1,7 @@
 ## Unreleased
 
+* Mountpoint now raises its soft limit on open files to the hard limit when it starts, before it creates its S3 client. Previously the limit was raised only as a side effect of detecting the available memory, and of the metrics poll every 5 seconds. `--memory-target` skips the memory detection, so with it the limit was raised only by the first poll, after the S3 client was created. With a soft limit of 1024, the systemd default, Mountpoint could fail to start on instances with many vCPUs with `CRT error 46: AWS_ERROR_SYS_CALL_FAILURE`. ([#2107](https://github.com/awslabs/mountpoint-s3/pull/2107))
+
 ## v1.26.0 (December 10, 2026)
 
 * Mountpoint is now built and packaged on AL2023, but still uses glibc 2.17. The mount-s3.rpm includes a SHA256 digest which is required for certain FIPS enabled operating systems. ([#2045](https://github.com/awslabs/mountpoint-s3/pull/2045))

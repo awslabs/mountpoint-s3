@@ -14,6 +14,7 @@ use mountpoint_s3_fs::metrics::{MetricsConfig, MetricsSinkHandle};
 use mountpoint_s3_fs::s3::config::ClientConfig;
 use mountpoint_s3_fs::s3::{S3Path, S3Personality};
 use mountpoint_s3_fs::{MountpointConfig, Runtime, Superblock, SuperblockConfig, metrics};
+use nix::sys::resource::{RLIM_INFINITY, Resource, getrlimit, setrlimit};
 use nix::sys::signal::Signal;
 use nix::unistd::ForkResult;
 
@@ -200,6 +201,9 @@ fn mount(
 ) -> anyhow::Result<FuseSession> {
     tracing::info!("mount-s3 {}", build_info::FULL_VERSION);
     tracing::debug!("{:?}", args);
+
+    // Before anything creates CRT event loops, which use file descriptors.
+    raise_open_files_limit();
 
     let fuse_session_config = args.fuse_session_config()?;
     let sse = args.server_side_encryption()?;
@@ -396,6 +400,31 @@ fn should_cleanup_cache_dir() -> bool {
 
 fn env_unstable_cache_key() -> Option<OsString> {
     env::var_os("UNSTABLE_MOUNTPOINT_CACHE_KEY")
+}
+
+/// Raise the soft limit on open files to the hard limit.
+///
+/// The CRT opens file descriptors for each event loop, and creates more event loops on hosts with
+/// more CPUs, so the common default soft limit of 1024 can be too low. A soft limit above 1024 only
+/// breaks programs that use `select()`, which neither Mountpoint nor the CRT does. On Linux, the
+/// only child process Mountpoint starts is `fusermount`, which doesn't use it either.
+fn raise_open_files_limit() {
+    let (soft, hard) = match getrlimit(Resource::RLIMIT_NOFILE) {
+        Ok(limits) => limits,
+        Err(e) => {
+            tracing::warn!("failed to get the open files limit: {e}");
+            return;
+        }
+    };
+    // There's no finite value to raise to, and macOS rejects an infinite soft limit for open files.
+    if soft >= hard || hard == RLIM_INFINITY {
+        tracing::debug!(soft, hard, "open files limit unchanged");
+        return;
+    }
+    match setrlimit(Resource::RLIMIT_NOFILE, hard, hard) {
+        Ok(()) => tracing::debug!("raised the open files soft limit from {soft} to {hard}"),
+        Err(e) => tracing::warn!("failed to raise the open files soft limit from {soft} to {hard}: {e}"),
+    }
 }
 
 /// Creates PID file at location specified by env var, writing the PID of the Mountpoint process.
