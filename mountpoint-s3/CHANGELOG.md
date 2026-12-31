@@ -1,37 +1,44 @@
-## Unreleased
+## Unreleased (SDK branch)
 
 ### Breaking changes
 
-* Changes in how Mountpoint resolves AWS credentials:
-  * Profiles for IAM Identity Center (SSO) provide credentials, with the token that `aws sso login` caches. Mountpoint didn't support them before.
-  * Roles get new session names, such as `assume-role-from-profile-<timestamp>` and `web-identity-token-<timestamp>`, unless the profile's `role_session_name` or `AWS_ROLE_SESSION_NAME` sets one. Roles from a profile last for STS's default duration rather than 15 minutes.
-  * A profile with both `source_profile` and `credential_source` makes Mountpoint fail to mount. Mountpoint used to use `source_profile`.
-  * When a credentials source is configured but fails, such as a role or web identity whose STS request fails, a `credential_process` command that fails, a `source_profile` loop or a shared file that fails to parse, Mountpoint fails to mount with that source's error. Mountpoint used to move on to the next source, such as the instance's role from instance metadata.
-  * Setting `AWS_EC2_METADATA_V1_DISABLED`, or the profile's `ec2_metadata_v1_disabled`, to `true` turns off the IMDSv1 fallback. Mountpoint used to ignore both. The fallback is deprecated, and a future release will use only IMDSv2.
-  * The STS endpoint settings, `AWS_ENDPOINT_URL_STS`, `AWS_ENDPOINT_URL`, and the `endpoint_url` and `services` settings of a profile, must now be URLs, such as `https://sts.example.com`. A host name without `https://`, the only form that worked before, makes the role fail.
-  * Web identity uses an STS endpoint set with `AWS_ENDPOINT_URL_STS`, or, for web identity configured in a profile, the `sts` entry of the profile's `services` section. Before, such an endpoint made web identity fail.
-  * Web identity from environment variables ignores the STS endpoint settings of the profile, `endpoint_url` and `services`. Before, it used them when the region came from the profile rather than from `AWS_REGION` or `AWS_DEFAULT_REGION`.
-  * Roles from a profile now send their STS requests to `AWS_ENDPOINT_URL` when `AWS_ENDPOINT_URL_STS` isn't set. If `AWS_ENDPOINT_URL` is an S3 endpoint, also set `AWS_ENDPOINT_URL_STS`, or use `--endpoint-url`, which applies only to S3.
-  * Roles from a profile whose `services` section has no `sts` entry send their STS requests to the profile's `endpoint_url`. Before, they used the regional STS endpoint.
-  * In a chain of roles, where the `source_profile` of a role is itself a role, every STS request goes to the region and endpoint of the selected profile. Before, each request used the settings of its own profile.
-  * Web identity configured in a profile now ignores a `region` in `~/.aws/credentials`. Without a region in `AWS_REGION`, `AWS_DEFAULT_REGION` or `~/.aws/config`, it uses the global STS endpoint, `sts.amazonaws.com`, rather than failing.
-  * A role from a profile with an empty `region =` setting uses the global STS endpoint, `sts.amazonaws.com`, rather than failing.
-  * Roles and web identity ignore a blank STS endpoint setting: `AWS_ENDPOINT_URL_STS` or `AWS_ENDPOINT_URL` set to only whitespace, or an empty `endpoint_url` in a profile or in the `sts` entry of its `services` section. Before, such a setting made them fail.
-  * A role with an STS endpoint but no region sends its STS request to that endpoint. Before, the role failed.
-  * `AWS_EC2_METADATA_DISABLED` disables instance metadata only when it is `true`, for credentials and to detect the region and the instance type. Other values, such as `1`, used to disable it and no longer do. `true` now also applies to profiles with `credential_source = Ec2InstanceMetadata`, which used to ignore it.
+* AWS credential resolution changes:
+  * When a credentials source is configured but fails, such as a role or web identity whose STS request fails, a `credential_process` command that fails, a `source_profile` loop or a shared file that fails to parse, Mountpoint fails to mount with that source's error. Previously, Mountpoint would move on to the next source, such as the instance's role from instance metadata.
+  * Roles from a profile get session names such as `assume-role-from-profile-<timestamp>` in place of `aws-common-runtime-profile-config-<timestamp>`, unless the profile's `role_session_name` sets one. Web identity sessions get names such as `web-identity-token-<timestamp>` in place of random UUIDs, unless `AWS_ROLE_SESSION_NAME` sets one. Web identity configured in a profile takes its session name from the profile's `role_session_name` alone, with `web-identity-token-profile-<timestamp>` as the default. Previously, `AWS_ROLE_SESSION_NAME` would take precedence there too. Update the IAM policies and CloudTrail queries that match the old names.
+  * A profile with both `source_profile` and `credential_source` makes Mountpoint fail to mount. Previously, Mountpoint would silently ignore `credential_source` and use `source_profile`.
   * The output of a `credential_process` command must now include `"Version": 1`.
-* A CA bundle (`--ca-bundle` or `AWS_CA_BUNDLE`) fails the mount unless Mountpoint can read every certificate in it. Each certificate's `-----BEGIN CERTIFICATE-----` must start a line. Bundles that join files without a final newline or that indent a certificate used to mount.
+  * Setting `AWS_EC2_METADATA_V1_DISABLED`, or the profile's `ec2_metadata_v1_disabled`, to `true` turns off the IMDSv1 fallback. Previously, Mountpoint would ignore both. The fallback is deprecated. A future release will use only IMDSv2.
+* `AWS_EC2_METADATA_DISABLED` disables instance metadata only when it is `true`, for credentials and to detect the region and the instance type. It now also applies to profiles with `credential_source = Ec2InstanceMetadata`. Previously, other values, such as `1`, would also disable it, except for these profiles, which would ignore it.
+* STS endpoint and region changes for roles and web identity:
+  * The STS endpoint settings, `AWS_ENDPOINT_URL_STS`, `AWS_ENDPOINT_URL`, and the `endpoint_url` and `services` settings of a profile, must now be URLs, such as `https://sts.example.com`. A host name without `https://`, the only form that worked before, makes the role fail.
+  * Roles from a profile now send their STS requests to `AWS_ENDPOINT_URL` when `AWS_ENDPOINT_URL_STS` isn't set. If `AWS_ENDPOINT_URL` is an S3 endpoint, also set `AWS_ENDPOINT_URL_STS`, or use `--endpoint-url`, which applies only to S3.
+  * Roles from a profile whose `services` section has no `sts` entry send their STS requests to the profile's `endpoint_url`. Previously, they would use the regional STS endpoint.
+  * In a chain of roles, where the `source_profile` of a role is itself a role, every STS request goes to the region and endpoint of the selected profile. Previously, each request would use the settings of its own profile.
+  * Web identity from environment variables ignores the STS endpoint settings of the profile, `endpoint_url` and `services`. Previously, it would use them when the region came from the profile rather than from `AWS_REGION` or `AWS_DEFAULT_REGION`.
+  * Web identity configured in a profile now ignores a `region` in `~/.aws/credentials`. Without a region in `AWS_REGION`, `AWS_DEFAULT_REGION` or `~/.aws/config`, it uses the global STS endpoint, `sts.amazonaws.com`, rather than failing.
+  * Web identity uses an STS endpoint set with `AWS_ENDPOINT_URL_STS`, or, for web identity configured in a profile, the `sts` entry of the profile's `services` section. Previously, such an endpoint would make web identity fail.
+  * Roles and web identity ignore a blank STS endpoint setting: `AWS_ENDPOINT_URL_STS` or `AWS_ENDPOINT_URL` set to only whitespace, or an empty `endpoint_url` in a profile or in the `sts` entry of its `services` section. Previously, such a setting would make them fail.
+  * A role with an STS endpoint but no region sends its STS request to that endpoint. Previously, the role would fail.
+  * A role from a profile with an empty `region =` setting uses the global STS endpoint, `sts.amazonaws.com`, rather than failing.
+* A CA bundle (`--ca-bundle` or `AWS_CA_BUNDLE`) fails the mount unless Mountpoint can read every certificate in it. Each certificate's `-----BEGIN CERTIFICATE-----` must start a line. Previously, bundles that join files without a final newline or that indent a certificate would mount.
+
+### New features
+
+* Add support for IAM Identity Center (SSO) profiles. After `aws sso login`, Mountpoint gets credentials with the token that the AWS CLI caches.
 
 ### Other changes
 
-* Mountpoint sends the file system's metadata requests (HeadObject, ListObjectsV2, DeleteObject and RenameObject) with the AWS SDK for Rust, signed with the same credentials as its other requests. This includes the ListObjectsV2 request with which Mountpoint checks at startup that it has permission to list the bucket.
-* Mountpoint sends at most as many metadata requests at once as it sends other S3 requests: one for each 0.4 Gbps of the target throughput (`--maximum-throughput-gbps`), and at least 10. Metadata requests have a limit of their own: they don't wait for reads and writes.
-* Changes in the `s3.request_*` metrics of the file system's metadata requests:
-  * RenameObject requests are labelled `RenameObject`. They used to be labelled `PutObject`.
-  * The first-byte latency (`s3.request_first_byte_latency`) runs from handing the request to the HTTP client to receiving the response headers. It now includes sending the request and, when no idle connection is available, opening a connection with its TLS handshake.
-  * The total latency (`s3.request_total_latency`) includes parsing the response, such as the listing of a ListObjectsV2 request.
-* Mountpoint logs its metadata requests under the target `mountpoint_s3_fs::s3::request`: a failed request as `S3 request failed` at the WARN level (DEBUG for HTTP 404), with the operation, HTTP status, S3 error code and request ids. With `--debug`, it also logs when each request starts, finishes or is canceled and when one of its attempts fails and is retried. Successful requests are only logged with `--debug`.
+* Mountpoint sends the file system's metadata requests (HeadObject, ListObjectsV2, DeleteObject and RenameObject) with the AWS SDK for Rust:
+  * They are signed with the same credentials as Mountpoint's other requests. They include the ListObjectsV2 request with which Mountpoint checks at startup that it has permission to list the bucket.
+  * Mountpoint sends at most as many metadata requests at once as it sends other S3 requests: one for each 0.4 Gbps of the target throughput (`--maximum-throughput-gbps`), and at least 10. Metadata requests have a limit of their own: they don't wait for reads and writes.
+  * RenameObject requests are labelled `RenameObject` in the `s3.request_*` metrics. Previously, Mountpoint would label them `PutObject`.
+  * Their first-byte latency (`s3.request_first_byte_latency`) runs from handing the request to the HTTP client to receiving the response headers. It now includes sending the request and, when no idle connection is available, opening a connection with its TLS handshake.
+  * Their total latency (`s3.request_total_latency`) includes parsing the response, such as the listing of a ListObjectsV2 request.
+  * Mountpoint logs them under the target `mountpoint_s3_fs::s3::request`: a failed request as `S3 request failed` at the WARN level (DEBUG for HTTP 404), with the operation, HTTP status, S3 error code and request ids. With `--debug`, it also logs when each request starts, finishes or is canceled and when one of its attempts fails and is retried.
 * `--debug-crt` is renamed `--debug-s3-client`. The old name still works. It enables the debug logs of the libraries that Mountpoint uses, such as the AWS Common Runtime and the AWS SDK for Rust. `--debug` enables the debug logs of Mountpoint only.
+* The credentials of roles from a profile last for STS's default duration of 1 hour rather than 15 minutes.
+
+## Unreleased
 
 ## v1.26.0 (December 10, 2026)
 

@@ -1,10 +1,17 @@
+## Unreleased (SDK branch)
+
+### Breaking changes
+
+* Add `RetryConfig::max_backoff`, the largest delay before a retry, in whole seconds. Code that builds a `RetryConfig` must set it. `Duration::ZERO` selects the S3 client's default of 20 s.
+
+### Other changes
+
+* Add two credentials providers and a way to query them:
+  * `CredentialsProvider::new_delegate` sources credentials from a Rust `CredentialsSource`, which completes each query through a `CredentialsCallback`.
+  * `CredentialsProvider::new_imds` is the instance metadata (IMDS) provider. It falls back to IMDSv1 when the IMDSv2 token request fails for any reason but an invalid request (400), unless `CredentialsProviderImdsOptions::ec2_metadata_v1_disabled` is set. Its requests never go through a proxy, even with the proxy environment variables set.
+  * `CredentialsProvider::get_credentials` queries a provider for `Credentials`. `Credentials::new` creates them from `CredentialsOptions`. They expose their keys, session token and expiration.
+
 ## Unreleased
-
-* Add `CredentialsProvider::new_delegate`, a credentials provider that sources credentials from a Rust `CredentialsSource` through a `CredentialsCallback`.
-* Add `CredentialsProvider::get_credentials`, which queries a provider for `Credentials`, and `Credentials`, which can be created from `CredentialsOptions` with `Credentials::new`, exposes its keys, session token and expiration, and can be cloned.
-* Add `CredentialsProvider::new_imds`, the instance metadata (IMDS) credentials provider, which falls back to IMDSv1 when the IMDSv2 token request fails for any reason but an invalid request (400), unless `CredentialsProviderImdsOptions::ec2_metadata_v1_disabled` is set. It ignores the proxy environment variables: its requests never go through a proxy.
-
-* Add `RetryConfig::max_backoff`, the largest delay before a retry, in whole seconds. Code that builds a `RetryConfig` must set it (`Duration::ZERO` selects the S3 client's default of 20 s).
 
 ## v0.18.0 (December 10, 2026)
 
