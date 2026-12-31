@@ -1,5 +1,7 @@
 ## Unreleased
 
+* Add the `--log-file-mode` argument to set the permissions of the log file created in `--log-directory`. The default remains `0640`. ([#1753](https://github.com/awslabs/mountpoint-s3/issues/1753))
+
 ## v1.26.0 (December 10, 2026)
 
 * Mountpoint is now built and packaged on AL2023, but still uses glibc 2.17. The mount-s3.rpm includes a SHA256 digest which is required for certain FIPS enabled operating systems. ([#2045](https://github.com/awslabs/mountpoint-s3/pull/2045))

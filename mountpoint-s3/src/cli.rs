@@ -302,6 +302,16 @@ store.\
     )]
     pub log_directory: Option<PathBuf>,
 
+    #[clap(
+        long,
+        help = "Permissions of the log file created in --log-directory [default: 0640]",
+        value_parser = parse_perm_bits,
+        requires = "log_directory",
+        help_heading = LOGGING_OPTIONS_HEADER,
+        value_name = "MODE"
+    )]
+    pub log_file_mode: Option<u16>,
+
     #[clap(long, help = "Enable logging of summarized performance metrics", help_heading = LOGGING_OPTIONS_HEADER)]
     pub log_metrics: bool,
 
@@ -718,6 +728,7 @@ impl CliArgs {
 
         LoggingConfig {
             log_file,
+            log_file_mode: self.log_file_mode,
             log_to_stdout: self.foreground,
             default_filter,
         }
