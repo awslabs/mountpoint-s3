@@ -30,6 +30,8 @@
   * RenameObject requests are labelled `RenameObject`. They used to be labelled `PutObject`.
   * The first-byte latency (`s3.request_first_byte_latency`) runs from handing the request to the HTTP client to receiving the response headers. It now includes sending the request and, when no idle connection is available, opening a connection with its TLS handshake.
   * The total latency (`s3.request_total_latency`) includes parsing the response, such as the listing of a ListObjectsV2 request.
+* Mountpoint logs its metadata requests under the target `mountpoint_s3_fs::s3::request`: a failed request as `S3 request failed` at the WARN level (DEBUG for HTTP 404), with the operation, HTTP status, S3 error code and request ids. With `--debug`, it also logs when each request starts, finishes or is canceled and when one of its attempts fails and is retried. Successful requests are only logged with `--debug`.
+* `--debug-crt` is renamed `--debug-s3-client`. The old name still works. It enables the debug logs of the libraries that Mountpoint uses, such as the AWS Common Runtime and the AWS SDK for Rust. `--debug` enables the debug logs of Mountpoint only.
 
 ## v1.26.0 (December 10, 2026)
 

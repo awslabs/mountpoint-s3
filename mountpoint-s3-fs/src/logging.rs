@@ -24,7 +24,7 @@ use mountpoint_s3_client::config::{AWSCRT_LOG_TARGET, RustLogAdapter};
 use crate::metrics::metrics_tracing_span_layer;
 
 #[cfg(test)]
-mod testing;
+pub(crate) mod testing;
 
 mod envfilter;
 use envfilter::{ToggleableHandle, toggleable};
@@ -33,6 +33,11 @@ use envfilter::{ToggleableHandle, toggleable};
 pub mod error_logger;
 mod syslog;
 use self::syslog::SyslogLayer;
+
+/// The prefixes of Mountpoint's log targets: those of its crates, such as `mountpoint_s3_fs` and
+/// `mountpoint_s3_client`, and that of its FUSE library, `mountpoint-s3-fuser`, whose library name
+/// is `fuser`.
+pub const MOUNTPOINT_LOG_TARGETS: &[&str] = &["mountpoint_s3", "fuser"];
 
 /// Configuration for Mountpoint logging.
 ///
@@ -175,13 +180,13 @@ fn init_tracing_subscriber(config: LoggingConfig) -> anyhow::Result<LoggingHandl
     };
 
     let (filter, filter_handle) = toggleable(vec![
-        // Default logging verbosity (i.e., the one configured using `--debug`, `--debug-crt`, or `MOUNTPOINT_LOG` environment variable)
+        // Default logging verbosity (i.e., the one configured using `--debug`, `--debug-s3-client`, or `MOUNTPOINT_LOG` environment variable)
         make_default_filter(config.default_filter),
-        // Debug logging for all except CRT (i.e., `debug,awscrt=off`)
+        // Debug logging for Mountpoint (i.e., `warn,mountpoint_s3=debug,fuser=debug,awscrt=off`)
         make_filter(LevelFilter::DEBUG, LevelFilter::OFF),
         // Debug logging for all (i.e., `debug,awscrt=debug`)
         make_filter(LevelFilter::DEBUG, LevelFilter::DEBUG),
-        // Trace logging for all except CRT (i.e., `trace,awscrt=off`)
+        // Trace logging for Mountpoint (i.e., `warn,mountpoint_s3=trace,fuser=trace,awscrt=off`)
         make_filter(LevelFilter::TRACE, LevelFilter::OFF),
         // Trace logging for all (i.e., `trace,awscrt=trace`)
         make_filter(LevelFilter::TRACE, LevelFilter::TRACE),
@@ -210,9 +215,23 @@ fn make_default_filter(default_directives: String) -> Box<dyn FnMut() -> EnvFilt
     })
 }
 
-/// Create a logging filter using provided global and CRT [level](LevelFilter)s.
-fn make_filter(level: LevelFilter, crt_level: LevelFilter) -> Box<dyn FnMut() -> EnvFilter + Send> {
-    Box::new(move || EnvFilter::new(format!("{level},{AWSCRT_LOG_TARGET}={crt_level}")))
+/// A filter with Mountpoint's targets at `level` and the CRT's at `client_level`. The other targets,
+/// such as those of the AWS SDK for Rust, are at `client_level`, or at WARN when `client_level` is
+/// off.
+fn make_filter(level: LevelFilter, client_level: LevelFilter) -> Box<dyn FnMut() -> EnvFilter + Send> {
+    let other_level = if client_level == LevelFilter::OFF {
+        LevelFilter::WARN
+    } else {
+        client_level
+    };
+    Box::new(move || {
+        let mut directives = other_level.to_string();
+        for target in MOUNTPOINT_LOG_TARGETS {
+            directives.push_str(&format!(",{target}={level}"));
+        }
+        directives.push_str(&format!(",{AWSCRT_LOG_TARGET}={client_level}"));
+        EnvFilter::new(directives)
+    })
 }
 
 /// Creates a new thread to listen specified Unix signals, and toggles the log filter each time it receives a signal.
