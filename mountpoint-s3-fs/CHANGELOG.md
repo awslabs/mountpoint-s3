@@ -1,5 +1,7 @@
 ## Unreleased
 
+* Add `FuseOptions::fs_name` to set the FUSE file system name. It defaults to `mountpoint-s3`. ([#2043](https://github.com/awslabs/mountpoint-s3/issues/2043))
+
 ## v0.13.0 (December 10, 2026)
 
 * Fix `S3Filesystem` leaving a file or a file handle out of sync with S3 after a failed upload or `open`. A failed incremental commit, in `fsync` or in a `flush` from another process, finishes writing the file. A failed `open` releases the reader or writer that it registered for the file. A failed pending upload marks its handle as failed, so that the opener's `close` and `fsync` report the error. An `open` whose pending upload failed opens the file once more instead of failing with the upload error. An `open` of a file that no longer exists fails with the new `InodeError::StaleFile` (`ESTALE`) instead of `ENOENT`. A failed upload no longer makes the local directories that contain the file remote. ([#2071](https://github.com/awslabs/mountpoint-s3/pull/2071))

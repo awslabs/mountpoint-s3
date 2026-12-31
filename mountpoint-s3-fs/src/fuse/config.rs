@@ -31,11 +31,13 @@ pub struct FuseOptions {
     pub allow_other: bool,
     /// UNSTABLE: Use clone_fd optimization?
     pub clone_fd: bool,
+    /// Name of the file system shown as the source of the mount (defaults to `mountpoint-s3`)
+    pub fs_name: Option<String>,
 }
 
 impl FuseSessionConfig {
     pub fn new(mount_point: MountPoint, fuse_options: FuseOptions, max_threads: usize) -> anyhow::Result<Self> {
-        let fs_name = String::from("mountpoint-s3");
+        let fs_name = fuse_options.fs_name.unwrap_or_else(|| String::from("mountpoint-s3"));
         let mut options = vec![
             MountOption::DefaultPermissions,
             MountOption::FSName(fs_name),
@@ -266,6 +268,22 @@ mod tests {
 
         assert_eq!(config.read_only(), read_only);
         assert_eq!(config.options.contains(&MountOption::RO), read_only);
+    }
+
+    #[test_case(None, "mountpoint-s3"; "default")]
+    #[test_case(Some("my-bucket"), "my-bucket"; "custom")]
+    fn test_fs_name_from_fuse_options(fs_name: Option<&str>, expected: &str) {
+        let config = FuseSessionConfig::new(
+            MountPoint::Directory("/mnt/mountpoint-s3-test".into()),
+            FuseOptions {
+                fs_name: fs_name.map(String::from),
+                ..Default::default()
+            },
+            1,
+        )
+        .expect("session config should be valid");
+
+        assert!(config.options.contains(&MountOption::FSName(expected.to_string())));
     }
 
     #[test_case(false, false, SessionACL::Owner; "empty options")]
