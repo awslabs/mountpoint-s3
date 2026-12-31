@@ -88,6 +88,9 @@ mountpoint-s3                           # Main binary crate (CLI, mount logic)
 - Caching and prefetching logic
 - Inode management and metadata handling
 
+The crate documentation in [`mountpoint-s3-fs/src/lib.rs`](../mountpoint-s3-fs/src/lib.rs) shows how its
+components fit together.
+
 **S3 Client Layer (`mountpoint-s3-client`)**
 - Presents an SDK-like interface for talking to S3
 - Implements construction of S3 requests like HeadObject, DeleteObject

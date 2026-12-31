@@ -3,12 +3,12 @@ use std::fmt::Debug;
 use mountpoint_s3_client::ObjectClient;
 use mountpoint_s3_client::error::{HeadObjectError, ObjectClientError, PutObjectError};
 use mountpoint_s3_client::error_metadata::{ClientErrorMetadata, ProvideErrorMetadata};
-use mountpoint_s3_client::types::{ChecksumAlgorithm, ETag};
+use mountpoint_s3_client::types::ETag;
 use thiserror::Error;
 
 use crate::async_util::Runtime;
 use crate::content_type::ContentTypeDetection;
-use crate::fs::{ServerSideEncryption, SseCorruptedError};
+use crate::fs::{ServerSideEncryption, SseCorruptedError, UploadChecksumAlgorithm};
 use crate::memory::PagedPool;
 
 mod atomic;
@@ -37,9 +37,8 @@ pub struct Uploader<Client: ObjectClient> {
     buffer_size: usize,
     /// Default checksum algorithm, if any, to be used for new S3 objects.
     ///
-    /// Only [ChecksumAlgorithm::Crc32c] is supported for multi-part uploads.
     /// For existing objects, Mountpoint will instead append using the existing checksum algorithm on the object.
-    default_checksum_algorithm: Option<ChecksumAlgorithm>,
+    default_checksum_algorithm: Option<UploadChecksumAlgorithm>,
     /// Content type inference mode for uploaded objects
     content_type_detection: ContentTypeDetection,
     /// Atomic uploads have at most this number of parts.
@@ -89,25 +88,37 @@ where
     }
 }
 
-#[derive(Debug)]
+/// The configuration of an [Uploader]. By default, uploads use CRC32C checksums and buffers of
+/// the client's write part size.
+#[derive(Debug, Clone)]
 pub struct UploaderConfig {
     storage_class: Option<String>,
     server_side_encryption: ServerSideEncryption,
-    buffer_size: usize,
-    default_checksum_algorithm: Option<ChecksumAlgorithm>,
+    buffer_size: Option<usize>,
+    default_checksum_algorithm: Option<UploadChecksumAlgorithm>,
     content_type_detection: ContentTypeDetection,
     max_upload_parts: usize,
 }
 
-impl UploaderConfig {
-    pub fn new(buffer_size: usize) -> Self {
+impl Default for UploaderConfig {
+    fn default() -> Self {
         Self {
             storage_class: None,
             server_side_encryption: Default::default(),
-            buffer_size,
-            default_checksum_algorithm: None,
+            buffer_size: None,
+            default_checksum_algorithm: Some(UploadChecksumAlgorithm::Crc32c),
             content_type_detection: ContentTypeDetection::Disabled,
             max_upload_parts: MAX_S3_MULTIPART_UPLOAD_PARTS,
+        }
+    }
+}
+
+impl UploaderConfig {
+    /// The default configuration, with buffers of `buffer_size` bytes.
+    pub fn new(buffer_size: usize) -> Self {
+        Self {
+            buffer_size: Some(buffer_size),
+            ..Default::default()
         }
     }
 
@@ -121,7 +132,7 @@ impl UploaderConfig {
         self
     }
 
-    pub fn default_checksum_algorithm(mut self, default_checksum_algorithm: Option<ChecksumAlgorithm>) -> Self {
+    pub fn default_checksum_algorithm(mut self, default_checksum_algorithm: Option<UploadChecksumAlgorithm>) -> Self {
         self.default_checksum_algorithm = default_checksum_algorithm;
         self
     }
@@ -147,13 +158,14 @@ where
 {
     /// Create a new [Uploader] that will make requests to the given client.
     pub fn new(client: Client, runtime: Runtime, pool: PagedPool, config: UploaderConfig) -> Self {
+        let buffer_size = config.buffer_size.unwrap_or_else(|| client.write_part_size());
         Self {
             client,
             runtime,
             pool,
             storage_class: config.storage_class,
             server_side_encryption: config.server_side_encryption,
-            buffer_size: config.buffer_size,
+            buffer_size,
             default_checksum_algorithm: config.default_checksum_algorithm,
             content_type_detection: config.content_type_detection,
             max_upload_parts: config.max_upload_parts,
@@ -170,7 +182,7 @@ where
             bucket,
             key,
             server_side_encryption: self.server_side_encryption.clone(),
-            default_checksum_algorithm: self.default_checksum_algorithm.clone(),
+            default_checksum_algorithm: self.default_checksum_algorithm,
             storage_class: self.storage_class.clone(),
             content_type_detection: self.content_type_detection,
             max_upload_parts: self.max_upload_parts,
@@ -179,17 +191,12 @@ where
     }
 
     /// Start a new incremental upload.
-    ///
-    /// `checksum_algorithm` is the algorithm that an earlier request used for its appends, as returned
-    /// by [AppendUploadRequest::complete]. If it is `None`, an append to an existing object first looks
-    /// the algorithm up with a HeadObject request, which also checks `initial_etag`.
     pub fn start_incremental_upload(
         &self,
         bucket: String,
         key: String,
         initial_offset: u64,
         initial_etag: Option<ETag>,
-        checksum_algorithm: Option<Option<ChecksumAlgorithm>>,
     ) -> AppendUploadRequest<Client> {
         // Limit the queue capacity to hold buffers for a total of at most
         // MAX_BYTES_IN_QUEUE, but ensure it allows at least 1 buffer.
@@ -199,9 +206,8 @@ where
             key,
             initial_offset,
             initial_etag,
-            checksum_algorithm,
             server_side_encryption: self.server_side_encryption.clone(),
-            default_checksum_algorithm: self.default_checksum_algorithm.clone(),
+            default_checksum_algorithm: self.default_checksum_algorithm.map(Into::into),
             capacity,
             content_type_detection: self.content_type_detection,
         };

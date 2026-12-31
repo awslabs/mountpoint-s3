@@ -5,6 +5,7 @@ use std::time::Instant;
 use mountpoint_s3_client::config::{Allocator, EndpointConfig, S3ClientConfig, Uri};
 use mountpoint_s3_client::types::HeadObjectParams;
 use mountpoint_s3_client::{ObjectClient, S3CrtClient};
+use mountpoint_s3_fs::fs::UploadChecksumAlgorithm;
 use mountpoint_s3_fs::memory::effective_total_memory;
 use mountpoint_s3_fs::memory::{CandidateSize, PagedPool};
 use mountpoint_s3_fs::object::ObjectId;
@@ -57,11 +58,8 @@ impl Executor {
         });
 
         let checksum_algorithm = match global.checksum_algorithm.unwrap_or(ChecksumAlgorithm::Crc32c) {
-            ChecksumAlgorithm::Crc64nvme => Some(mountpoint_s3_client::types::ChecksumAlgorithm::Crc64nvme),
-            ChecksumAlgorithm::Crc32c => Some(mountpoint_s3_client::types::ChecksumAlgorithm::Crc32c),
-            ChecksumAlgorithm::Crc32 => Some(mountpoint_s3_client::types::ChecksumAlgorithm::Crc32),
-            ChecksumAlgorithm::Sha1 => Some(mountpoint_s3_client::types::ChecksumAlgorithm::Sha1),
-            ChecksumAlgorithm::Sha256 => Some(mountpoint_s3_client::types::ChecksumAlgorithm::Sha256),
+            ChecksumAlgorithm::Crc64nvme => Some(UploadChecksumAlgorithm::Crc64nvme),
+            ChecksumAlgorithm::Crc32c => Some(UploadChecksumAlgorithm::Crc32c),
             ChecksumAlgorithm::Off => None,
         };
 
@@ -429,7 +427,7 @@ impl Executor {
         let bucket = &config.bucket;
         let object_key = &config.object_key;
 
-        let mut request = uploader.start_incremental_upload(bucket.to_string(), object_key.to_string(), 0, None, None);
+        let mut request = uploader.start_incremental_upload(bucket.to_string(), object_key.to_string(), 0, None);
 
         let mut offset = 0u64;
         let target_size = config.object_size;

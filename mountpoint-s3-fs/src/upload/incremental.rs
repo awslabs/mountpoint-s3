@@ -1,4 +1,17 @@
 //! This module implements an upload pipeline that allows appending to existing objects.
+//!
+//! An [AppendUploadRequest] fills a buffer with the data written to it and pushes each full buffer
+//! to a bounded channel. A task on the runtime uploads the buffers one after the other. It reports
+//! the checksum algorithm, the result of each upload and any error on a second channel.
+//!
+//! ```text
+//!   AppendUploadRequest                                 task on the runtime
+//!   write: fills a buffer      -- buffers -->           first, the checksum algorithm: HeadObject of
+//!   commit: pushes the rest,     (bounded)                the object it appends to, if any
+//!     waits for the results                             then, for each buffer: PutObject at the
+//!   complete: pushes the rest, <-- events --              offset, If-Match on the last ETag, if any
+//!     waits for the task         (algorithm, results, error)
+//! ```
 
 use std::fmt::Debug;
 
@@ -29,6 +42,8 @@ use super::{ChecksumHasherError, UploadError};
 /// over multiple subsequent S3 PutObject with offset requests.
 #[derive(Debug)]
 pub struct AppendUploadRequest<Client: ObjectClient> {
+    bucket: String,
+    key: String,
     /// The current buffer, initialized lazily on write.
     buffer: Option<UploadBuffer>,
     /// The current offset.
@@ -43,9 +58,6 @@ pub struct AppendUploadQueueParams {
     pub key: String,
     pub initial_offset: u64,
     pub initial_etag: Option<ETag>,
-    /// Checksum algorithm that an earlier request used for its appends, if known. Otherwise it is
-    /// looked up when appending to an existing object.
-    pub checksum_algorithm: Option<Option<ChecksumAlgorithm>>,
     pub server_side_encryption: ServerSideEncryption,
     /// Preferred checksum algorithm for new objects.
     ///
@@ -67,8 +79,12 @@ where
         params: AppendUploadQueueParams,
     ) -> Self {
         let offset = params.initial_offset;
+        let bucket = params.bucket.clone();
+        let key = params.key.clone();
         let upload_queue = AppendUploadQueue::new(runtime, client, pool, params);
         Self {
+            bucket,
+            key,
             buffer: None,
             upload_queue,
             offset,
@@ -113,12 +129,23 @@ where
         Ok((self.offset - offset) as usize)
     }
 
-    /// Complete the upload and return the last `PutObjectResult` if any PUT requests are submitted,
-    /// with the checksum algorithm that the request used, to append to the object again.
+    /// Upload the data written so far and wait for the responses to its PutObject requests. Later
+    /// writes append after it.
+    pub async fn commit(&mut self) -> Result<(), UploadError<Client::ClientError>> {
+        self.upload_queue.verify().await?;
+        self.push_remaining().await?;
+        self.upload_queue.wait_for_requests().await
+    }
+
+    /// Complete the upload and return the last `PutObjectResult` if any PUT requests are submitted.
     /// The pipeline cannot be used after this.
-    pub async fn complete(
-        mut self,
-    ) -> Result<(Option<PutObjectResult>, Option<ChecksumAlgorithm>), UploadError<Client::ClientError>> {
+    pub async fn complete(mut self) -> Result<Option<PutObjectResult>, UploadError<Client::ClientError>> {
+        self.push_remaining().await?;
+        self.upload_queue.join().await
+    }
+
+    /// Push the current buffer to the queue, if any.
+    async fn push_remaining(&mut self) -> Result<(), UploadError<Client::ClientError>> {
         if let Some(buffer) = self.buffer.take() {
             trace!("push remaining buffer to append queue");
             self.upload_queue.push(buffer).await?;
@@ -129,7 +156,15 @@ where
             let empty_buffer = self.upload_queue.get_buffer(0).await?;
             self.upload_queue.push(empty_buffer).await?;
         }
-        self.upload_queue.join().await
+        Ok(())
+    }
+
+    pub fn bucket(&self) -> &str {
+        &self.bucket
+    }
+
+    pub fn key(&self) -> &str {
+        &self.key
     }
 
     pub fn current_offset(&self) -> u64 {
@@ -234,40 +269,29 @@ where
     }
 
     // Close the upload queue, wait for all uploads in the queue to complete, and get the last `PutObjectResult`
-    pub async fn join(
-        mut self,
-    ) -> Result<(Option<PutObjectResult>, Option<ChecksumAlgorithm>), UploadError<Client::ClientError>> {
+    pub async fn join(mut self) -> Result<Option<PutObjectResult>, UploadError<Client::ClientError>> {
         let terminated = !self.buffer_sender.close();
         while self.consume_next_response().await? {}
         if terminated {
             return Err(UploadError::UploadAlreadyTerminated);
         }
-        let checksum_algorithm = self
-            .checksum_algorithm
-            .take()
-            .expect("the background task sends the checksum algorithm before it completes successfully");
-        Ok((self.last_known_result.take(), checksum_algorithm))
+        Ok(self.last_known_result.take())
+    }
+
+    /// Wait for the responses to the requests in the queue, which stays open. When the queue has
+    /// received no buffer, wait instead for the background task to check the object it appends to.
+    pub async fn wait_for_requests(&mut self) -> Result<(), UploadError<Client::ClientError>> {
+        self.checksum_algorithm().await?;
+        while self.requests_in_queue > 0 {
+            if !self.consume_next_response().await? {
+                return Err(UploadError::UploadAlreadyTerminated);
+            }
+        }
+        Ok(())
     }
 
     pub async fn get_buffer(&mut self, capacity: usize) -> Result<UploadBuffer, UploadError<Client::ClientError>> {
-        let checksum_algorithm = if let Some(checksum_algorithm) = self.checksum_algorithm.clone() {
-            checksum_algorithm
-        } else {
-            match self
-                .event_receiver
-                .recv()
-                .await
-                .map_err(|_| UploadError::UploadAlreadyTerminated)?
-            {
-                AppendUploadEvent::ChecksumAlgorithm(checksum_algorithm) => {
-                    self.checksum_algorithm.insert(checksum_algorithm).clone()
-                }
-                AppendUploadEvent::PutResponse(_) => {
-                    unreachable!("cannot receive a response event before the checksum algorithm");
-                }
-                AppendUploadEvent::Error(upload_error) => return Err(upload_error),
-            }
-        };
+        let checksum_algorithm = self.checksum_algorithm().await?;
         let hasher = ChecksumHasher::new(&checksum_algorithm)?;
         // Three-way decision per iteration:
         //   1. Nothing pushed-but-not-acked → queue an urgent (high-lane) allocation. The handle
@@ -307,9 +331,10 @@ where
             };
             match event {
                 AppendUploadEvent::ChecksumAlgorithm(checksum_algorithm) => {
-                    // Set the detected algorithm. `consume_next_response` is invoked in two cases:
+                    // Set the detected algorithm, even though we don't expect to be used.
+                    // This is because `consume_next_response` is invoked in two cases:
                     // * after a buffer has already been sent, which implies that we had already received the first event with the algorithm,
-                    // * or on completion for empty uploads, when `join` returns the algorithm to restart the upload.
+                    // * or on completion for empty uploads, when the algorithm will not be used anyway.
                     trace!(?checksum_algorithm, "received checksum algorithm");
                     self.checksum_algorithm = Some(checksum_algorithm);
                     continue;
@@ -324,6 +349,28 @@ where
             }
         }
     }
+
+    /// The checksum algorithm of the appends, which the background task sends first, once it has
+    /// checked the object it appends to.
+    async fn checksum_algorithm(&mut self) -> Result<Option<ChecksumAlgorithm>, UploadError<Client::ClientError>> {
+        if let Some(checksum_algorithm) = &self.checksum_algorithm {
+            return Ok(checksum_algorithm.clone());
+        }
+        match self
+            .event_receiver
+            .recv()
+            .await
+            .map_err(|_| UploadError::UploadAlreadyTerminated)?
+        {
+            AppendUploadEvent::ChecksumAlgorithm(checksum_algorithm) => {
+                Ok(self.checksum_algorithm.insert(checksum_algorithm).clone())
+            }
+            AppendUploadEvent::PutResponse(_) => {
+                unreachable!("cannot receive a response event before the checksum algorithm");
+            }
+            AppendUploadEvent::Error(upload_error) => Err(upload_error),
+        }
+    }
 }
 
 async fn get_checksum_algorithm<Client>(
@@ -333,9 +380,6 @@ async fn get_checksum_algorithm<Client>(
 where
     Client: ObjectClient + Send + Sync + 'static,
 {
-    if let Some(checksum_algorithm) = &params.checksum_algorithm {
-        return Ok(checksum_algorithm.clone());
-    }
     if params.initial_offset == 0 {
         // If we are creating a new object or overwriting (truncate), use the default checksum algorithm.
         return Ok(params.default_checksum_algorithm.clone());
@@ -491,6 +535,7 @@ mod tests {
     use std::collections::HashMap;
     use std::time::Duration;
 
+    use crate::fs::UploadChecksumAlgorithm;
     use crate::memory::{CandidateSize, PagedPool};
     use crate::sync::Arc;
 
@@ -509,7 +554,7 @@ mod tests {
         client: Client,
         buffer_size: usize,
         server_side_encryption: Option<ServerSideEncryption>,
-        default_checksum_algorithm: Option<ChecksumAlgorithm>,
+        default_checksum_algorithm: Option<UploadChecksumAlgorithm>,
     ) -> Uploader<Client>
     where
         Client: ObjectClient + Clone + Send + Sync + 'static,
@@ -562,7 +607,7 @@ mod tests {
         let mut offset = existing_object.as_ref().map_or(0, |object| object.len() as u64);
         let initial_etag = existing_object.map(|object| object.etag());
         let mut upload_request =
-            uploader.start_incremental_upload(bucket.to_owned(), key.to_owned(), offset, initial_etag, None);
+            uploader.start_incremental_upload(bucket.to_owned(), key.to_owned(), offset, initial_etag);
 
         // Write some data
         let append_data = [0xaa; 128];
@@ -632,7 +677,7 @@ mod tests {
         let mut offset = existing_object.as_ref().map_or(0, |object| object.len() as u64);
         let initial_etag = existing_object.map(|object| object.etag());
         let mut upload_request =
-            uploader.start_incremental_upload(bucket.to_owned(), key.to_owned(), offset, initial_etag, None);
+            uploader.start_incremental_upload(bucket.to_owned(), key.to_owned(), offset, initial_etag);
 
         // Write some data and verify that buffer length should not grow larger than configured capacity
         let append_data = [0xaa; 384];
@@ -670,12 +715,9 @@ mod tests {
     }
 
     #[test_case(None, None)]
-    #[test_case(None, Some(ChecksumAlgorithm::Crc64nvme))]
-    #[test_case(None, Some(ChecksumAlgorithm::Crc32c))]
-    #[test_case(None, Some(ChecksumAlgorithm::Crc32))]
-    #[test_case(None, Some(ChecksumAlgorithm::Sha1))]
-    #[test_case(None, Some(ChecksumAlgorithm::Sha256))]
-    #[test_case(Some(&[]), Some(ChecksumAlgorithm::Crc32c))]
+    #[test_case(None, Some(UploadChecksumAlgorithm::Crc64nvme))]
+    #[test_case(None, Some(UploadChecksumAlgorithm::Crc32c))]
+    #[test_case(Some(&[]), Some(UploadChecksumAlgorithm::Crc32c))]
     #[test_case(Some(&[ChecksumAlgorithm::Crc64nvme]), None)]
     #[test_case(Some(&[ChecksumAlgorithm::Crc32c]), None)]
     #[test_case(Some(&[ChecksumAlgorithm::Crc32]), None)]
@@ -684,14 +726,15 @@ mod tests {
     #[tokio::test]
     async fn test_append_respects_checksums(
         existing_object_checksum_algorithms: Option<&[ChecksumAlgorithm]>,
-        default_checksum_algorithm: Option<ChecksumAlgorithm>,
+        default_checksum_algorithm: Option<UploadChecksumAlgorithm>,
     ) {
         let bucket = "bucket";
         let key = "hello";
 
         let client = Arc::new(MockClient::config().bucket(bucket).part_size(32).build());
 
-        let mut expected_checksum_algorithm = default_checksum_algorithm.as_slice();
+        let default_algorithm = default_checksum_algorithm.map(ChecksumAlgorithm::from);
+        let mut expected_checksum_algorithm = default_algorithm.as_slice();
         let mut expected_content = Vec::new();
         let mut offset = 0;
         let mut initial_etag = None;
@@ -708,9 +751,9 @@ mod tests {
         }
 
         let buffer_size = 256;
-        let uploader = new_uploader_for_test(client.clone(), buffer_size, None, default_checksum_algorithm.clone());
+        let uploader = new_uploader_for_test(client.clone(), buffer_size, None, default_checksum_algorithm);
         let mut upload_request =
-            uploader.start_incremental_upload(bucket.to_owned(), key.to_owned(), offset, initial_etag, None);
+            uploader.start_incremental_upload(bucket.to_owned(), key.to_owned(), offset, initial_etag);
 
         // Write some data
         let append_data = [0xaa; 384];
@@ -771,7 +814,7 @@ mod tests {
         let initial_offset = existing_object.as_ref().map_or(0, |object| object.len() as u64);
         let initial_etag = existing_object.map(|object| object.etag());
         let upload_request =
-            uploader.start_incremental_upload(bucket.to_owned(), key.to_owned(), initial_offset, initial_etag, None);
+            uploader.start_incremental_upload(bucket.to_owned(), key.to_owned(), initial_offset, initial_etag);
         // Wait for the upload to complete
         upload_request
             .complete()
@@ -803,13 +846,8 @@ mod tests {
         // Test append with a wrong offset
         let initial_offset = (existing_object.len() - 1) as u64;
         let initial_etag = existing_object.etag();
-        let mut upload_request = uploader.start_incremental_upload(
-            bucket.to_owned(),
-            key.to_owned(),
-            initial_offset,
-            Some(initial_etag),
-            None,
-        );
+        let mut upload_request =
+            uploader.start_incremental_upload(bucket.to_owned(), key.to_owned(), initial_offset, Some(initial_etag));
 
         let append_data = [0xaa; 128];
         upload_request
@@ -850,13 +888,8 @@ mod tests {
         let uploader = new_uploader_for_test(failure_client, buffer_size, None, None);
         let initial_offset = existing_object.len() as u64;
         let initial_etag = existing_object.etag();
-        let mut upload_request = uploader.start_incremental_upload(
-            bucket.to_owned(),
-            key.to_owned(),
-            initial_offset,
-            Some(initial_etag),
-            None,
-        );
+        let mut upload_request =
+            uploader.start_incremental_upload(bucket.to_owned(), key.to_owned(), initial_offset, Some(initial_etag));
 
         // Write data more than the buffer capacity as the first append should succeed
         let append_data = [0xab; 384];
@@ -896,7 +929,7 @@ mod tests {
         let mut offset = (existing_object.len() - 1) as u64;
         let initial_etag = existing_object.etag();
         let mut upload_request =
-            uploader.start_incremental_upload(bucket.to_owned(), key.to_owned(), offset, Some(initial_etag), None);
+            uploader.start_incremental_upload(bucket.to_owned(), key.to_owned(), offset, Some(initial_etag));
 
         // Keep writing and it should fail eventually
         let mut write_success_count = 0;
@@ -958,7 +991,7 @@ mod tests {
         let mut offset = existing_object.len() as u64;
         let initial_etag = existing_object.etag();
         let mut upload_request =
-            uploader.start_incremental_upload(bucket.to_owned(), key.to_owned(), offset, Some(initial_etag), None);
+            uploader.start_incremental_upload(bucket.to_owned(), key.to_owned(), offset, Some(initial_etag));
 
         // Keep writing and it should fail eventually
         let mut write_success_count = 0;
@@ -1028,7 +1061,7 @@ mod tests {
         let mut offset = existing_object.len() as u64;
         let initial_etag = existing_object.etag();
         let mut upload_request =
-            uploader.start_incremental_upload(bucket.to_owned(), key.to_owned(), offset, Some(initial_etag), None);
+            uploader.start_incremental_upload(bucket.to_owned(), key.to_owned(), offset, Some(initial_etag));
 
         if !replace_before_start {
             // Replace the existing object
@@ -1092,7 +1125,7 @@ mod tests {
 
         // Start appending to the empty object, pinning its ETag.
         let mut upload_request =
-            uploader.start_incremental_upload(bucket.to_owned(), key.to_owned(), 0, Some(existing_object.etag()), None);
+            uploader.start_incremental_upload(bucket.to_owned(), key.to_owned(), 0, Some(existing_object.etag()));
 
         // Replace the object out from under us, invalidating the ETag we pinned.
         const REPLACED_CONTENT: &[u8] = b"replaced";
@@ -1145,7 +1178,7 @@ mod tests {
         let uploader = new_uploader_for_test(client.clone(), buffer_size, None, None);
 
         // Offset 0 with no ETag, as `FileHandleState` sets up a create or an `O_TRUNC` overwrite.
-        let mut upload_request = uploader.start_incremental_upload(bucket.to_owned(), key.to_owned(), 0, None, None);
+        let mut upload_request = uploader.start_incremental_upload(bucket.to_owned(), key.to_owned(), 0, None);
 
         let content = [0xaa; 128];
         upload_request
@@ -1174,7 +1207,7 @@ mod tests {
 
         let buffer_size = 256;
         let uploader = new_uploader_for_test(client.clone(), buffer_size, None, None);
-        let mut upload_request = uploader.start_incremental_upload(bucket.to_owned(), key.to_owned(), 0, None, None);
+        let mut upload_request = uploader.start_incremental_upload(bucket.to_owned(), key.to_owned(), 0, None);
 
         // Write some data
         let append_data = [0xaa; 128];
@@ -1219,13 +1252,8 @@ mod tests {
 
         let initial_offset = existing_object.len() as u64;
         let initial_etag = existing_object.etag();
-        let mut upload_request = uploader.start_incremental_upload(
-            bucket.to_owned(),
-            key.to_owned(),
-            initial_offset,
-            Some(initial_etag),
-            None,
-        );
+        let mut upload_request =
+            uploader.start_incremental_upload(bucket.to_owned(), key.to_owned(), initial_offset, Some(initial_etag));
 
         let append_data = [0xaa; 128];
         upload_request
@@ -1259,13 +1287,8 @@ mod tests {
 
         let initial_offset = existing_object.len() as u64;
         let initial_etag = existing_object.etag();
-        let mut upload_request = uploader.start_incremental_upload(
-            bucket.to_owned(),
-            key.to_owned(),
-            initial_offset,
-            Some(initial_etag),
-            None,
-        );
+        let mut upload_request =
+            uploader.start_incremental_upload(bucket.to_owned(), key.to_owned(), initial_offset, Some(initial_etag));
 
         let append_data = [0xaa; 128];
         expected_content.extend_from_slice(&append_data);
@@ -1315,8 +1338,7 @@ mod tests {
         );
 
         let mut offset = 0;
-        let mut upload_request =
-            uploader.start_incremental_upload(bucket.to_owned(), key.to_owned(), offset, None, None);
+        let mut upload_request = uploader.start_incremental_upload(bucket.to_owned(), key.to_owned(), offset, None);
         let mut expected_content = Vec::new();
 
         // Write enough data to fill multiple parts
@@ -1389,8 +1411,8 @@ mod tests {
             written
         }
 
-        let request_a = uploader.start_incremental_upload(bucket.to_owned(), "key_a".to_owned(), 0, None, None);
-        let request_b = uploader.start_incremental_upload(bucket.to_owned(), "key_b".to_owned(), 0, None, None);
+        let request_a = uploader.start_incremental_upload(bucket.to_owned(), "key_a".to_owned(), 0, None);
+        let request_b = uploader.start_incremental_upload(bucket.to_owned(), "key_b".to_owned(), 0, None);
         let (expected_a, expected_b) = tokio::join!(
             drive_handle(request_a, part_size, part_count),
             drive_handle(request_b, part_size, part_count),

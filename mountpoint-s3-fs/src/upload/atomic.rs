@@ -38,7 +38,7 @@ pub struct UploadRequestParams {
     pub bucket: String,
     pub key: String,
     pub server_side_encryption: ServerSideEncryption,
-    pub default_checksum_algorithm: Option<ChecksumAlgorithm>,
+    pub default_checksum_algorithm: Option<UploadChecksumAlgorithm>,
     pub storage_class: Option<String>,
     pub content_type_detection: ContentTypeDetection,
     pub max_upload_parts: usize,
@@ -55,25 +55,18 @@ where
     ) -> Result<Self, UploadError<Client::ClientError>> {
         let mut put_object_params = PutObjectParams::new();
 
-        // Construct the trailing-checksums variant for this upload. The second element is the
-        // algorithm in the narrow `UploadChecksumAlgorithm` form so the local hasher can be
-        // constructed totally (no `expect`-chain on infallible operations).
-        let (trailing_checksums, hasher_algorithm) = match &params.default_checksum_algorithm {
-            Some(ChecksumAlgorithm::Crc32c) => (
+        // Construct the trailing-checksums variant for this upload and the algorithm of the local
+        // hasher.
+        let (trailing_checksums, hasher_algorithm) = match params.default_checksum_algorithm {
+            Some(UploadChecksumAlgorithm::Crc32c) => (
                 PutObjectTrailingChecksums::Composite(ChecksumAlgorithm::Crc32c),
                 UploadChecksumAlgorithm::Crc32c,
             ),
-            Some(ChecksumAlgorithm::Crc64nvme) => (
+            Some(UploadChecksumAlgorithm::Crc64nvme) => (
                 // S3 requires FULL_OBJECT for CRC64NVME on multipart uploads.
                 PutObjectTrailingChecksums::FullObject(ChecksumAlgorithm::Crc64nvme),
                 UploadChecksumAlgorithm::Crc64nvme,
             ),
-            Some(unsupported) => {
-                // Defense in depth: the FS-config boundary (`UploadChecksumAlgorithm`) only
-                // admits Crc32c/Crc64nvme, so reaching here means an internal caller
-                // constructed an `UploaderConfig` with an unsupported algorithm.
-                unimplemented!("checksum algorithm not supported: {:?}", unsupported);
-            }
             None => (
                 // Default to CRC32C upload review so the client can verify what S3 received.
                 PutObjectTrailingChecksums::ReviewOnly(ChecksumAlgorithm::Crc32c),
@@ -114,6 +107,14 @@ where
             maximum_upload_size,
             sse: params.server_side_encryption,
         })
+    }
+
+    pub fn bucket(&self) -> &str {
+        &self.bucket
+    }
+
+    pub fn key(&self) -> &str {
+        &self.key
     }
 
     pub fn size(&self) -> u64 {
@@ -284,7 +285,6 @@ mod tests {
     use futures::executor::ThreadPool;
     use mountpoint_s3_client::failure_client::{CountdownFailureConfig, countdown_failure_client};
     use mountpoint_s3_client::mock_client::{MockClient, MockClientError};
-    use mountpoint_s3_client::types::ChecksumAlgorithm;
     use test_case::test_case;
 
     use super::*;
@@ -311,7 +311,7 @@ mod tests {
             UploaderConfig::new(buffer_size)
                 .storage_class(storage_class)
                 .server_side_encryption(server_side_encryption)
-                .default_checksum_algorithm(use_additional_checksums.then_some(ChecksumAlgorithm::Crc32c)),
+                .default_checksum_algorithm(use_additional_checksums.then_some(UploadChecksumAlgorithm::Crc32c)),
         )
     }
 

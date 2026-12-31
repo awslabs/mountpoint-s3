@@ -3,8 +3,8 @@ use std::time::Instant;
 
 use clap::Parser;
 use mountpoint_s3_client::config::{Allocator, EndpointConfig, RustLogAdapter, S3ClientConfig, Uri};
-use mountpoint_s3_client::types::ChecksumAlgorithm;
 use mountpoint_s3_client::{ObjectClient, S3CrtClient};
+use mountpoint_s3_fs::fs::UploadChecksumAlgorithm;
 use mountpoint_s3_fs::memory::effective_total_memory;
 use mountpoint_s3_fs::memory::{CandidateSize, PagedPool};
 use mountpoint_s3_fs::upload::{Uploader, UploaderConfig};
@@ -87,7 +87,7 @@ struct UploadBenchmarkArgs {
     #[clap(
         long,
         help = "Checksum algorithm to use for S3 uploads",
-        value_name = "off|crc32c|crc32|sha1|sha256",
+        value_name = "off|crc32c|crc64nvme",
         default_value = "crc32c"
     )]
     pub checksum_algorithm: String,
@@ -129,11 +129,9 @@ fn main() {
 
         let checksum_algorithm = match args.checksum_algorithm.as_str() {
             "off" => None,
-            "crc32c" => Some(ChecksumAlgorithm::Crc32c),
-            "crc32" => Some(ChecksumAlgorithm::Crc32),
-            "sha1" => Some(ChecksumAlgorithm::Sha1),
-            "sha256" => Some(ChecksumAlgorithm::Sha256),
-            other => Some(ChecksumAlgorithm::Unknown(other.to_string())),
+            "crc32c" => Some(UploadChecksumAlgorithm::Crc32c),
+            "crc64nvme" => Some(UploadChecksumAlgorithm::Crc64nvme),
+            other => panic!("unsupported checksum algorithm: {other}"),
         };
         let uploader = Uploader::new(
             client.clone(),
@@ -206,7 +204,7 @@ where
 
     let bucket = args.bucket.clone();
     let key = args.key.clone();
-    let mut upload_request = uploader.start_incremental_upload(bucket.clone(), key.clone(), 0, None, None);
+    let mut upload_request = uploader.start_incremental_upload(bucket.clone(), key.clone(), 0, None);
 
     let mut total_bytes_written = 0;
     let target_size = args.object_size;

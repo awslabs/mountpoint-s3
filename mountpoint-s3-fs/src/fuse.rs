@@ -1,7 +1,6 @@
 //! Links _fuser_ method calls into Mountpoint's filesystem code in [crate::fs].
 
 use futures::executor::block_on;
-use mountpoint_s3_client::ObjectClient;
 use std::ffi::OsStr;
 use std::io;
 use std::path::Path;
@@ -9,6 +8,7 @@ use std::time::SystemTime;
 use time::OffsetDateTime;
 use tracing::{Instrument, debug, field, instrument};
 
+use crate::data_client::DataClient;
 use crate::fs::{DirectoryEntry, DirectoryReplier, S3Filesystem, ToErrno, error_metadata::MOUNTPOINT_EVENT_READY};
 use crate::metrics::defs::{ATTR_FUSE_REQUEST, FUSE_IO_SIZE, FUSE_REQUEST_ERRORS};
 #[cfg(target_os = "macos")]
@@ -81,27 +81,18 @@ macro_rules! fuse_unsupported {
 
 /// This is just a thin wrapper around [S3Filesystem] that implements the actual `fuser` protocol,
 /// so that we can test our actual filesystem implementation without having actual FUSE in the loop.
-pub struct S3FuseFilesystem<Client>
-where
-    Client: ObjectClient + Clone + Send + Sync + 'static,
-{
-    fs: S3Filesystem<Client>,
+pub struct S3FuseFilesystem<Data: DataClient> {
+    fs: S3Filesystem<Data>,
     error_logger: Option<Box<dyn ErrorLogger + Send + Sync>>,
 }
 
-impl<Client> S3FuseFilesystem<Client>
-where
-    Client: ObjectClient + Clone + Send + Sync + 'static,
-{
-    pub fn new(fs: S3Filesystem<Client>, error_logger: Option<Box<dyn ErrorLogger + Send + Sync>>) -> Self {
+impl<Data: DataClient> S3FuseFilesystem<Data> {
+    pub fn new(fs: S3Filesystem<Data>, error_logger: Option<Box<dyn ErrorLogger + Send + Sync>>) -> Self {
         Self { fs, error_logger }
     }
 }
 
-impl<Client> Filesystem for S3FuseFilesystem<Client>
-where
-    Client: ObjectClient + Clone + Send + Sync + 'static,
-{
+impl<Data: DataClient> Filesystem for S3FuseFilesystem<Data> {
     #[instrument(level="warn", skip_all, fields(req=_req.unique().0, pid=_req.pid()))]
     fn init(&mut self, _req: &Request, config: &mut KernelConfig) -> io::Result<()> {
         if let Some(error_logger) = self.error_logger.as_ref() {

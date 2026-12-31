@@ -6,21 +6,16 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use bytes::Bytes;
 use fuser::{BsdFileFlags, FileAttr, FopenFlags, Generation, InitFlags, KernelConfig, LockOwner, WriteFlags};
-use mountpoint_s3_client::ObjectClient;
 use thiserror::Error;
 use time::OffsetDateTime;
 use tracing::{Level, debug, error, trace};
 
-use crate::async_util::Runtime;
+use crate::data_client::{DataClient, ObjectReader as _};
 use crate::logging;
-use crate::memory::PagedPool;
-use crate::memory::WriteHandleLimiter;
 use crate::metablock::{AddDirEntry, AddDirEntryResult, InodeInformation, Metablock, PendingUploadHook, ReadWriteMode};
 pub use crate::metablock::{INodeNo, InodeError, InodeKind};
-use crate::prefetch::{Prefetcher, PrefetcherBuilder};
 use crate::sync::atomic::{AtomicU64, Ordering};
 use crate::sync::{Arc, AsyncRwLock};
-use crate::upload::{Uploader, UploaderConfig};
 
 mod config;
 pub use config::{CacheConfig, S3FilesystemConfig, UploadChecksumAlgorithm};
@@ -44,17 +39,12 @@ pub use sse::{ServerSideEncryption, SseCorruptedError};
 mod time_to_live;
 pub use time_to_live::TimeToLive;
 
-pub struct S3Filesystem<Client>
-where
-    Client: ObjectClient + Clone + Send + Sync + 'static,
-{
+pub struct S3Filesystem<Data: DataClient> {
     config: S3FilesystemConfig,
     metablock: Arc<dyn Metablock>,
-    prefetcher: Prefetcher<Client>,
-    uploader: Uploader<Client>,
-    write_handle_limiter: Option<WriteHandleLimiter>,
+    data_client: Data,
     next_handle: AtomicU64,
-    file_handles: AsyncRwLock<HashMap<fuser::FileHandle, Arc<FileHandle<Client>>>>,
+    file_handles: AsyncRwLock<HashMap<fuser::FileHandle, Arc<FileHandle<Data>>>>,
 }
 
 /// Reply to a `lookup` call
@@ -133,42 +123,15 @@ impl Default for StatFs {
     }
 }
 
-impl<Client> S3Filesystem<Client>
-where
-    Client: ObjectClient + Clone + Send + Sync + 'static,
-{
-    pub fn new(
-        client: Client,
-        prefetch_builder: PrefetcherBuilder<Client>,
-        pool: PagedPool,
-        runtime: Runtime,
-        metablock: impl Metablock + 'static,
-        config: S3FilesystemConfig,
-    ) -> Self {
+impl<Data: DataClient> S3Filesystem<Data> {
+    /// A file system over `metablock`, which reads and writes object data through `data_client`.
+    pub fn new(data_client: Data, metablock: impl Metablock + 'static, config: S3FilesystemConfig) -> Self {
         trace!(?config, "new filesystem");
-
-        let pool = pool.clone();
-        let write_handle_limiter = (!config.read_only)
-            .then(|| WriteHandleLimiter::new(pool.mem_limit(), pool.write_buffer_budget(), client.write_part_size()));
-        let prefetcher = prefetch_builder.build(runtime.clone(), pool.clone(), config.prefetcher_config);
-        let uploader = Uploader::new(
-            client.clone(),
-            runtime,
-            pool,
-            UploaderConfig::new(client.write_part_size())
-                .storage_class(config.storage_class.to_owned())
-                .server_side_encryption(config.server_side_encryption.clone())
-                .default_checksum_algorithm(config.upload_checksum_algorithm.map(Into::into))
-                .content_type_detection(config.content_type_detection)
-                .max_upload_parts(config.max_upload_parts),
-        );
 
         Self {
             config,
             metablock: Arc::new(metablock),
-            prefetcher,
-            uploader,
-            write_handle_limiter,
+            data_client,
             next_handle: AtomicU64::new(1),
             file_handles: AsyncRwLock::new(HashMap::new()),
         }
@@ -393,7 +356,7 @@ where
         fh: fuser::FileHandle,
         flags: OpenFlags,
         pid: u32,
-    ) -> Result<FileHandle<Client>, Error> {
+    ) -> Result<FileHandle<Data>, Error> {
         let new_handle = self
             .metablock
             .open_handle(
@@ -401,7 +364,7 @@ where
                 fh,
                 &self.config.write_mode(),
                 flags,
-                self.write_handle_limiter.as_ref(),
+                self.data_client.write_handle_limiter(),
             )
             .await?;
         let mode = new_handle.mode;
@@ -476,7 +439,7 @@ where
             *flushed = false;
         }
         request
-            .read(offset, size as usize)
+            .read_at(offset, size as usize)
             .await?
             .into_bytes()
             .map_err(|e| err!(Errno::EIO, source:e, "integrity error"))
@@ -866,14 +829,18 @@ where
 mod tests {
     use super::*;
 
-    use crate::memory::CandidateSize;
+    use crate::async_util::Runtime;
+    use crate::data_client::PrefetchUploadClient;
+    use crate::memory::{CandidateSize, PagedPool};
     use crate::prefetch::Prefetcher;
     use crate::s3::{Bucket, S3Path};
+    use crate::upload::UploaderConfig;
     use crate::{InMemoryMetadata, Superblock, SuperblockConfig};
 
     use fuser::FileType;
     use futures::executor::ThreadPool;
     use futures::poll;
+    use mountpoint_s3_client::ObjectClient;
     use mountpoint_s3_client::error::ObjectClientError;
     use mountpoint_s3_client::failure_client::{
         CountdownFailureClient, CountdownFailureConfig, countdown_failure_client,
@@ -905,10 +872,8 @@ mod tests {
         let prefetcher_builder = Prefetcher::default_builder(client.clone());
         let server_side_encryption =
             ServerSideEncryption::new(Some("aws:kms".to_owned()), Some("some_key_alias".to_owned()));
-        let fs_config = S3FilesystemConfig {
-            server_side_encryption,
-            ..Default::default()
-        };
+        let uploader_config = UploaderConfig::default().server_side_encryption(server_side_encryption);
+        let fs_config = S3FilesystemConfig::default();
         let superblock = Superblock::new(
             InMemoryMetadata::new(client.mock_bucket().clone()),
             S3Path::new(bucket, Default::default()),
@@ -917,7 +882,19 @@ mod tests {
                 s3_personality: fs_config.s3_personality,
             },
         );
-        let mut fs = S3Filesystem::new(client, prefetcher_builder, pool, runtime, superblock, fs_config);
+        let mut fs = S3Filesystem::new(
+            PrefetchUploadClient::new(
+                client,
+                prefetcher_builder,
+                runtime,
+                pool.clone(),
+                Default::default(),
+                uploader_config,
+                fs_config.read_only,
+            ),
+            superblock,
+            fs_config,
+        );
 
         // Lookup inode of the dir1 directory
         let entry = fs.lookup(INodeNo::ROOT, "dir1".as_ref()).await.unwrap();
@@ -935,7 +912,8 @@ mod tests {
             .expect("open before the corruption should succeed");
 
         // Open a file for write in "dir1" after corruption
-        fs.uploader
+        fs.data_client
+            .uploader_mut()
             .corrupt_sse(Some("aws:kmr".to_owned()), Some("some_key_alias".to_owned()));
         let dentry = fs
             .mknod(dir_ino, "file3.bin".as_ref(), libc::S_IFREG | libc::S_IRWXU, 0, 0)
@@ -961,10 +939,7 @@ mod tests {
     }
 
     /// The entry of the file that a test writes, which is a new file or the object of `setup_mock_client`.
-    async fn test_file_entry<Client>(test_name: &str, fs: &S3Filesystem<Client>, file: TestFile) -> Entry
-    where
-        Client: ObjectClient + Clone + Send + Sync + 'static,
-    {
+    async fn test_file_entry<Data: DataClient>(test_name: &str, fs: &S3Filesystem<Data>, file: TestFile) -> Entry {
         match file {
             TestFile::New => setup_file(test_name, fs).await,
             TestFile::Existing => {
@@ -985,7 +960,8 @@ mod tests {
         let ino = test_file_entry(test_name, &fs, file).await.attr.ino;
 
         // Make starting the upload fail.
-        fs.uploader
+        fs.data_client
+            .uploader_mut()
             .corrupt_sse(Some("aws:kmr".to_owned()), Some("some_key_alias".to_owned()));
         fs.open(ino, OpenFlags::O_WRONLY | OpenFlags::O_TRUNC, 0)
             .await
@@ -1227,7 +1203,7 @@ mod tests {
     /// the racing writer's content survives. On `close` the kernel sends `flush` and then `release`,
     /// so a real application sees this path rather than the `fsync` that first surfaced the error.
     async fn assert_close_reports_failure(
-        fs: &S3Filesystem<MockClient>,
+        fs: &S3Filesystem<PrefetchUploadClient<MockClient>>,
         client: &MockClient,
         ino: INodeNo,
         fh: fuser::FileHandle,
@@ -1319,8 +1295,8 @@ mod tests {
             .await
             .expect("open for truncating should succeed");
 
-        // Flush without writing: replaces the object with an empty one, unconditionally, and the
-        // stream restarts at offset 0 now holding the new object's ETag.
+        // Flush without writing: replaces the object with an empty one, unconditionally. The
+        // stream continues at offset 0, now holding the new object's ETag.
         fs.fsync(file_ino, fd.fh, false)
             .await
             .expect("first fsync should succeed");
@@ -1349,8 +1325,8 @@ mod tests {
         assert_close_reports_failure(&fs, &client, file_ino, fd.fh, &key).await;
     }
 
-    /// A new file flushed before anything is written to it becomes an empty object, and the stream
-    /// restarts at offset 0 now holding that object's ETag. A subsequent write must therefore be
+    /// A new file flushed before anything is written to it becomes an empty object. The stream
+    /// continues at offset 0, now holding that object's ETag. A subsequent write must therefore be
     /// conditional, and must fail if a racing writer replaced the object in the meantime.
     #[test_case(true; "racing writer")]
     #[test_case(false; "no racing writer")]
@@ -1374,8 +1350,8 @@ mod tests {
             .await
             .expect("open for writing should succeed");
 
-        // Flush without writing: uploads an empty object, and the stream restarts at offset 0
-        // holding its ETag.
+        // Flush without writing: uploads an empty object. The stream continues at offset 0 holding
+        // its ETag.
         fs.fsync(dentry.attr.ino, fd.fh, false)
             .await
             .expect("first fsync should succeed");
@@ -1543,13 +1519,14 @@ mod tests {
     }
 
     /// A `flush` from a process other than the opener commits an incremental upload and leaves it
-    /// pending. An open then completes the pending upload, which has nothing left to upload. The
-    /// opener's `close` succeeds, even when a HeadObject request after the commit would fail.
+    /// pending. More data and a second commit follow. An open then completes the pending upload,
+    /// which has nothing left to upload. The writes and the opener's `close` succeed, even when a
+    /// HeadObject request after the first commit would fail.
     #[tokio::test]
     async fn test_pending_append_after_commit() {
         let test_name = "test_pending_append_after_commit";
         // The first HeadObject is the check of the open for appending. Fail the second one, which a
-        // restart of the request after the commit would send.
+        // new request after a commit would send.
         let head_failures = HashMap::from([(2, ObjectClientError::ClientError(MockClientError("head failed".into())))]);
         let client = setup_mock_client(test_name);
         let failing_client = Arc::new(countdown_failure_client(
@@ -1588,6 +1565,20 @@ mod tests {
         fs.flush(ino, fd.fh, fuser::LockOwner(0), 123)
             .await
             .expect("a flush from another process should commit the appended data");
+        fs.write(
+            ino,
+            fd.fh,
+            entry.attr.size + APPENDED_CONTENT.len() as u64,
+            APPENDED_CONTENT,
+            fuser::WriteFlags::empty(),
+            0,
+            None,
+        )
+        .await
+        .expect("buffering a write after the commit should succeed");
+        fs.flush(ino, fd.fh, fuser::LockOwner(0), 123)
+            .await
+            .expect("a second flush from another process should commit the data");
 
         fs.open(ino, OpenFlags::empty(), 456)
             .await
@@ -1605,7 +1596,7 @@ mod tests {
         file: TestFile,
         upload_fails: bool,
     ) -> (
-        S3Filesystem<Arc<CountdownFailureClient<MockClient>>>,
+        S3Filesystem<PrefetchUploadClient<Arc<CountdownFailureClient<MockClient>>>>,
         Entry,
         fuser::FileHandle,
     ) {
@@ -1657,14 +1648,12 @@ mod tests {
 
     /// Use a handle opened on the file of `entry` after the pending upload of another handle failed.
     /// A reader sees the file as `entry` describes it.
-    async fn assert_new_handle_works<Client>(
-        fs: &S3Filesystem<Client>,
+    async fn assert_new_handle_works<Data: DataClient>(
+        fs: &S3Filesystem<Data>,
         entry: &Entry,
         fh: fuser::FileHandle,
         mode: ReadWriteMode,
-    ) where
-        Client: ObjectClient + Clone + Send + Sync + 'static,
-    {
+    ) {
         let ino = entry.attr.ino;
         match mode {
             ReadWriteMode::Read => {
@@ -1876,10 +1865,7 @@ mod tests {
         assert_eq!(i32::from(err.to_errno()), libc::ENOENT);
     }
 
-    async fn setup_file<Client>(test_name: &str, fs: &S3Filesystem<Client>) -> Entry
-    where
-        Client: ObjectClient + Clone + Send + Sync + 'static,
-    {
+    async fn setup_file<Data: DataClient>(test_name: &str, fs: &S3Filesystem<Data>) -> Entry {
         // Lookup inode of the dir1 directory
         let entry = fs.lookup(INodeNo::ROOT, "dir1".as_ref()).await.unwrap();
         assert_eq!(entry.attr.kind, FileType::Directory);
@@ -1900,7 +1886,11 @@ mod tests {
         dentry
     }
 
-    fn setup_mock_fs(test_name: &str, allow_overwrite: bool, incremental_upload: bool) -> S3Filesystem<MockClient> {
+    fn setup_mock_fs(
+        test_name: &str,
+        allow_overwrite: bool,
+        incremental_upload: bool,
+    ) -> S3Filesystem<PrefetchUploadClient<MockClient>> {
         setup_mock_fs_with_config(
             test_name,
             S3FilesystemConfig {
@@ -1911,7 +1901,10 @@ mod tests {
         )
     }
 
-    fn setup_mock_fs_with_config(test_name: &str, fs_config: S3FilesystemConfig) -> S3Filesystem<MockClient> {
+    fn setup_mock_fs_with_config(
+        test_name: &str,
+        fs_config: S3FilesystemConfig,
+    ) -> S3Filesystem<PrefetchUploadClient<MockClient>> {
         let client = setup_mock_client(test_name);
         setup_fs_with_client(client.clone(), client.mock_bucket(), fs_config)
     }
@@ -1940,7 +1933,7 @@ mod tests {
         client: Client,
         mock_bucket: &Arc<MockBucket>,
         fs_config: S3FilesystemConfig,
-    ) -> S3Filesystem<Client>
+    ) -> S3Filesystem<PrefetchUploadClient<Client>>
     where
         Client: ObjectClient + Clone + Send + Sync + 'static,
     {
@@ -1958,7 +1951,19 @@ mod tests {
                 s3_personality: fs_config.s3_personality,
             },
         );
-        S3Filesystem::new(client, prefetcher_builder, pool, runtime, superblock, fs_config)
+        S3Filesystem::new(
+            PrefetchUploadClient::new(
+                client,
+                prefetcher_builder,
+                runtime,
+                pool,
+                Default::default(),
+                Default::default(),
+                fs_config.read_only,
+            ),
+            superblock,
+            fs_config,
+        )
     }
 
     #[test_case(false, true)]
@@ -1972,10 +1977,10 @@ mod tests {
             },
         );
 
-        assert_eq!(fs.write_handle_limiter.is_some(), expect_limiter);
+        assert_eq!(fs.data_client.write_handle_limiter().is_some(), expect_limiter);
     }
 
-    fn setup_read_only_fs(test_name: &str) -> S3Filesystem<MockClient> {
+    fn setup_read_only_fs(test_name: &str) -> S3Filesystem<PrefetchUploadClient<MockClient>> {
         setup_mock_fs_with_config(
             test_name,
             S3FilesystemConfig {
@@ -1988,10 +1993,7 @@ mod tests {
     }
 
     /// Resolve `dir1` and the object inside it that `setup_mock_fs_with_config` creates.
-    async fn lookup_dir_and_file<Client>(test_name: &str, fs: &S3Filesystem<Client>) -> (INodeNo, INodeNo)
-    where
-        Client: ObjectClient + Clone + Send + Sync + 'static,
-    {
+    async fn lookup_dir_and_file<Data: DataClient>(test_name: &str, fs: &S3Filesystem<Data>) -> (INodeNo, INodeNo) {
         let dir_ino = fs.lookup(INodeNo::ROOT, "dir1".as_ref()).await.unwrap().attr.ino;
         let file_ino = fs
             .lookup(dir_ino, format!("{test_name}1.txt").as_ref())
@@ -2129,12 +2131,24 @@ mod tests {
                 s3_personality: fs_config.s3_personality,
             },
         );
-        let fs = S3Filesystem::new(client, prefetcher_builder, pool, runtime, superblock, fs_config);
+        let fs = S3Filesystem::new(
+            PrefetchUploadClient::new(
+                client,
+                prefetcher_builder,
+                runtime,
+                pool.clone(),
+                Default::default(),
+                Default::default(),
+                fs_config.read_only,
+            ),
+            superblock,
+            fs_config,
+        );
 
         // Sanity-check the derivation: tunings above must yield exactly `EXPECTED_CAP` writer slots.
         let cap = fs
-            .write_handle_limiter
-            .as_ref()
+            .data_client
+            .write_handle_limiter()
             .expect("limiter should exist when read_only is false")
             .max_concurrent_writes();
         assert_eq!(cap, EXPECTED_CAP);

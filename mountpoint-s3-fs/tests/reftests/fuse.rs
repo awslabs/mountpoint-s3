@@ -13,19 +13,17 @@ use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use futures::executor::ThreadPool;
 use mountpoint_s3_client::mock_client::{MockBucket, MockClient, MockObject};
-use mountpoint_s3_fs::memory::{CandidateSize, PagedPool};
-use mountpoint_s3_fs::prefetch::Prefetcher;
+use mountpoint_s3_fs::data_client::InMemoryData;
 use mountpoint_s3_fs::s3::{Bucket, Prefix, S3Path};
-use mountpoint_s3_fs::{InMemoryMetadata, Runtime, S3FilesystemConfig};
+use mountpoint_s3_fs::{InMemoryMetadata, S3Filesystem, S3FilesystemConfig, Superblock, SuperblockConfig};
 use proptest::collection;
 use proptest::prelude::*;
 use proptest_derive::Arbitrary;
 use tempfile::TempDir;
 use tracing::{info, info_span};
 
-use crate::common::fuse::{MountedSession, TestSessionConfig, create_fuse_session};
+use crate::common::fuse::{MountedSession, TestSessionConfig, mount_filesystem};
 
 const BUCKET_NAME: &str = "test_bucket";
 const MAX_NUM_FILES: usize = 10;
@@ -67,9 +65,8 @@ impl Filesystem for DirectoryFileSystem {
 
 /// A file system backed by Mountpoint, mounted on an in-memory bucket
 ///
-/// A [MockClient] serves the file system's data requests. The superblock sends its metadata
-/// requests to an [InMemoryMetadata] over the client's bucket. Out-of-band writes add objects to
-/// that bucket directly.
+/// The file system reads and writes the bucket through an [InMemoryMetadata] and an
+/// [InMemoryData]. Out-of-band writes add objects to the bucket directly.
 struct MountpointFileSystem {
     session: MountedSession,
     bucket: Arc<MockBucket>,
@@ -78,37 +75,24 @@ struct MountpointFileSystem {
 impl MountpointFileSystem {
     fn new(config: S3FilesystemConfig) -> anyhow::Result<Self> {
         let test_config = TestSessionConfig {
-            filesystem_config: config,
             max_worker_threads: 1,
             ..Default::default()
         };
-        let client = Arc::new(
-            MockClient::config()
-                .bucket(BUCKET_NAME)
-                .part_size(test_config.part_size)
-                .enable_backpressure(true)
-                .initial_read_window_size(test_config.initial_read_window_size)
-                .enable_rename(test_config.filesystem_config.allow_rename)
-                .build(),
-        );
-        let bucket = client.mock_bucket().clone();
-        let pool = PagedPool::config()
-            .with_candidate_sizes([CandidateSize::new(test_config.part_size)])
-            .with_memory_limit(test_config.mem_limit)
+        let client = MockClient::config()
+            .bucket(BUCKET_NAME)
+            .enable_rename(config.allow_rename)
             .build();
-        let runtime = Runtime::new(ThreadPool::builder().pool_size(1).create()?);
-        let prefetcher_builder = Prefetcher::default_builder(client.clone());
-        let s3_path = S3Path::new(Bucket::new(BUCKET_NAME)?, Prefix::empty());
-        let session = create_fuse_session(
-            client,
+        let bucket = client.mock_bucket().clone();
+        let superblock = Superblock::new(
             InMemoryMetadata::new(bucket.clone()),
-            prefetcher_builder,
-            pool,
-            runtime,
-            s3_path,
-            TempDir::new()?,
-            test_config,
+            S3Path::new(Bucket::new(BUCKET_NAME)?, Prefix::empty()),
+            SuperblockConfig {
+                cache_config: config.cache_config.clone(),
+                s3_personality: config.s3_personality,
+            },
         );
+        let fs = S3Filesystem::new(InMemoryData::new(bucket.clone()), superblock, config);
+        let session = mount_filesystem(fs, TempDir::new()?, test_config);
         Ok(Self { session, bucket })
     }
 }
