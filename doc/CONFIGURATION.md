@@ -12,6 +12,20 @@ We've tried hard to make this simple command adopt good defaults for most scenar
 * [Logging](#logging) for troubleshooting Mountpoint
 * [Metrics](#metrics) for monitoring Mountpoint
 
+## Common options at a glance
+
+The following options cover frequent setup changes. This is a subset; run `mount-s3 --help` for the complete CLI reference, and follow the linked sections for defaults, permissions, and consistency considerations.
+
+| Option | Purpose |
+| --- | --- |
+| `--profile PROFILE` | Select a named AWS credentials profile. See [AWS credentials](#aws-credentials). |
+| `--region REGION` | Override automatic bucket-region detection. See [Region detection](#region-detection). |
+| `--prefix PREFIX/` | Mount only objects under a bucket prefix. See [Mounting a bucket prefix](#mounting-a-bucket-prefix). |
+| `--read-only` | Forbid all mutating file-system operations. See [File modifications and deletions](#file-modifications-and-deletions). |
+| `--allow-delete` | Allow deletion of existing objects, subject to IAM permissions. See [File modifications and deletions](#file-modifications-and-deletions). |
+| `--allow-overwrite` | Allow existing files to be overwritten with the supported write pattern. See [File modifications and deletions](#file-modifications-and-deletions). |
+| `--cache CACHE_DIR` | Cache object content in a local directory to reduce repeated reads. See [Local cache](#local-cache). |
+
 ## AWS credentials
 
 Mountpoint uses the same [credentials configuration options](https://docs.aws.amazon.com/cli/latest/userguide/cli-chap-configure.html) as the AWS CLI, and will automatically discover credentials from multiple sources. If you are able to run AWS CLI commands like `aws s3 ls` against your bucket, you should generally also be able to use Mountpoint against that bucket.
