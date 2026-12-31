@@ -1,4 +1,5 @@
 use std::fmt::Debug;
+use std::num::NonZeroU16;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -184,6 +185,14 @@ For FUSE file descriptors (Linux-only), it should be of the format `/dev/fd/N`.\
         help_heading = CLIENT_OPTIONS_HEADER
     )]
     pub max_threads: u64,
+
+    #[clap(
+        long,
+        help = "Limit S3 client event loop threads to at most N without increasing the default",
+        value_name = "N",
+        help_heading = CLIENT_OPTIONS_HEADER
+    )]
+    pub max_event_loop_threads: Option<NonZeroU16>,
 
     #[clap(
         long,
@@ -840,6 +849,7 @@ impl CliArgs {
             requester_pays: self.requester_pays,
             expected_bucket_owner: self.expected_bucket_owner.clone(),
             throughput_target,
+            max_event_loop_threads: self.max_event_loop_threads,
             bind: self.bind.clone(),
             part_config: self.part_config().validate(memory_limit)?,
             user_agent,
@@ -974,6 +984,43 @@ mod tests {
         assert!(cli_args.infer_content_type);
         let filesystem_config = cli_args.filesystem_config(ServerSideEncryption::default(), S3Personality::Standard);
         assert_eq!(filesystem_config.content_type_detection, ContentTypeDetection::Auto);
+    }
+
+    #[test]
+    fn event_loop_thread_limit_is_optional() {
+        let args = CliArgs::try_parse_from(["mount-s3", "bucket", "test/location"]).unwrap();
+        assert_eq!(args.max_event_loop_threads, None);
+    }
+
+    #[test_case(1)]
+    #[test_case(u16::MAX)]
+    fn event_loop_thread_limit_caps_the_client_default(limit: u16) {
+        use mountpoint_s3_client::config::EventLoopGroup;
+        use mountpoint_s3_fs::memory::{CandidateSize, PagedPool};
+
+        let args = CliArgs::try_parse_from([
+            "mount-s3",
+            "bucket",
+            "test/location",
+            "--region",
+            "us-east-1",
+            "--no-sign-request",
+            "--maximum-throughput-gbps",
+            "10",
+            "--max-event-loop-threads",
+            &limit.to_string(),
+        ])
+        .unwrap();
+        let memory = args.memory_limit_setting();
+        let config = args.client_config("test", memory).unwrap();
+        assert_eq!(config.max_event_loop_threads, NonZeroU16::new(limit));
+        let pool = PagedPool::config()
+            .with_candidate_sizes([CandidateSize::new(config.part_config.read_size_bytes)])
+            .with_memory_limit(memory.bytes())
+            .build();
+        let client = config.create_client(pool, None).unwrap();
+        let expected = limit.min(EventLoopGroup::default_loop_count());
+        assert_eq!(client.event_loop_group().get_loop_count(), usize::from(expected));
     }
 
     #[test]

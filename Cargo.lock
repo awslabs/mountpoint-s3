@@ -2728,7 +2728,7 @@ dependencies = [
 
 [[package]]
 name = "mountpoint-s3"
-version = "1.26.0"
+version = "1.27.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -2818,7 +2818,7 @@ dependencies = [
 
 [[package]]
 name = "mountpoint-s3-crt"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -2842,7 +2842,7 @@ dependencies = [
 
 [[package]]
 name = "mountpoint-s3-crt-sys"
-version = "0.18.1"
+version = "0.18.2"
 dependencies = [
  "bindgen",
  "cc",
@@ -2854,7 +2854,7 @@ dependencies = [
 
 [[package]]
 name = "mountpoint-s3-fs"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
